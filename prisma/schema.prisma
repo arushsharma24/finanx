@@ -1,0 +1,225 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountType {
+  bank_account
+  credit_card
+  cash
+  investment
+  splitwise
+  wallet
+  other
+}
+
+enum TransactionDirection {
+  inflow
+  outflow
+}
+
+enum TransactionType {
+  expense
+  income
+  investment
+  transfer
+  reimbursement
+  refund
+  adjustment
+  unknown
+}
+
+enum ConfidenceLevel {
+  high
+  medium
+  low
+  manual
+}
+
+enum MatchType {
+  contains
+  exact
+  regex
+}
+
+enum ImportFileType {
+  csv
+  xlsx
+  pdf
+  text
+}
+
+enum ImportStatus {
+  pending
+  parsed
+  imported
+  failed
+}
+
+enum SharedAdjustmentType {
+  reduce_expense
+  increase_expense
+}
+
+enum MonthlyAdjustmentView {
+  summary
+  category
+  source
+}
+
+model Account {
+  id               String           @id @default(cuid())
+  name             String
+  type             AccountType
+  institution      String?
+  last4            String?
+  active           Boolean          @default(true)
+  notes            String?
+  transactions     Transaction[]
+  statementImports StatementImport[]
+  importTemplates  ImportTemplate[]
+  adjustments      MonthlyAdjustment[]
+  categorizationRules CategorizationRule[]
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+}
+
+model Category {
+  id                    String                @id @default(cuid())
+  name                  String
+  parentCategoryId      String?
+  parentCategory        Category?             @relation("CategoryHierarchy", fields: [parentCategoryId], references: [id], onDelete: SetNull)
+  children              Category[]            @relation("CategoryHierarchy")
+  icon                  String?
+  color                 String?
+  expectedMonthlyAmount Decimal?
+  active                Boolean               @default(true)
+  transactions          Transaction[]
+  rules                 CategorizationRule[]
+  sharedAdjustments     SharedAdjustment[]
+  monthlyAdjustments    MonthlyAdjustment[]
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@unique([name, parentCategoryId])
+}
+
+model Transaction {
+  id                    String               @id @default(cuid())
+  date                  DateTime
+  amount                Decimal
+  direction             TransactionDirection
+  accountId             String
+  account               Account              @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  merchantName          String?
+  rawDescription        String
+  normalizedDescription String
+  type                  TransactionType
+  categoryId            String?
+  category              Category?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subcategory           String?
+  confidence            ConfidenceLevel      @default(low)
+  isShared              Boolean              @default(false)
+  splitwiseGroup        String?
+  personalShareAmount   Decimal?
+  excludeFromSpending   Boolean              @default(false)
+  excludeReason         String?
+  sourceFileId          String?
+  sourceFile            StatementImport?     @relation(fields: [sourceFileId], references: [id], onDelete: SetNull)
+  notes                 String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  @@index([date])
+  @@index([accountId, date])
+  @@index([type, date])
+  @@index([categoryId, date])
+}
+
+model CategorizationRule {
+  id                      String          @id @default(cuid())
+  name                    String?
+  matchText               String
+  matchType               MatchType
+  accountId               String?
+  account                 Account?        @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  merchantName            String?
+  categoryId              String
+  category                Category        @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  subcategory             String?
+  transactionType         TransactionType?
+  priority                Int             @default(100)
+  active                  Boolean         @default(true)
+  createdFromManualAction Boolean         @default(false)
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+}
+
+model StatementImport {
+  id                         String         @id @default(cuid())
+  filename                   String
+  sourceAccountId            String
+  sourceAccount              Account        @relation(fields: [sourceAccountId], references: [id], onDelete: Restrict)
+  fileType                   ImportFileType
+  importStatus               ImportStatus   @default(pending)
+  importedAt                 DateTime?
+  rowCount                   Int            @default(0)
+  parsedTransactionCount     Int            @default(0)
+  duplicateCount             Int            @default(0)
+  errorCount                 Int            @default(0)
+  rawMetadata                String?
+  transactions               Transaction[]
+  createdAt                  DateTime       @default(now())
+  updatedAt                  DateTime       @updatedAt
+}
+
+model SharedAdjustment {
+  id               String               @id @default(cuid())
+  monthStart       DateTime
+  monthEnd         DateTime
+  categoryId       String?
+  category         Category?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  description      String
+  amount           Decimal
+  adjustmentType   SharedAdjustmentType
+  notes            String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@index([monthStart, monthEnd])
+}
+
+model MonthlyAdjustment {
+  id               String               @id @default(cuid())
+  monthStart       DateTime
+  monthEnd         DateTime
+  view             MonthlyAdjustmentView
+  label            String
+  amount           Decimal
+  direction        TransactionDirection
+  transactionType  TransactionType
+  categoryId       String?
+  category         Category?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  accountId        String?
+  account          Account?             @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  notes            String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@index([monthStart, monthEnd, view])
+}
+
+model ImportTemplate {
+  id              String    @id @default(cuid())
+  name            String
+  sourceAccountId String?
+  sourceAccount   Account?  @relation(fields: [sourceAccountId], references: [id], onDelete: SetNull)
+  mappingJson     String
+  active          Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}

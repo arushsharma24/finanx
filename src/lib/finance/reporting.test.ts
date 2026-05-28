@@ -1,0 +1,276 @@
+import {
+  AccountType,
+  MonthlyAdjustmentView,
+  Prisma,
+  SharedAdjustmentType,
+  TransactionDirection,
+  TransactionType
+} from "@prisma/client";
+import { describe, expect, it } from "vitest";
+
+import { buildTransactionFingerprint, computeCategorySpend, computeMonthlySummary, detectDuplicate } from "@/lib/finance";
+
+const period = {
+  startDate: new Date("2026-04-01T00:00:00.000Z"),
+  endDate: new Date("2026-04-30T23:59:59.999Z"),
+  label: "April 2026"
+};
+
+const dec = (value: number) => new Prisma.Decimal(value);
+
+describe("finance reporting", () => {
+  it("treats credit card expenses as spend and bill payments as transfers", () => {
+    const summary = computeMonthlySummary(
+      {
+        transactions: [
+          {
+            id: "tx1",
+            date: new Date("2026-04-03"),
+            amount: dec(1500),
+            direction: TransactionDirection.outflow,
+            accountId: "cc1",
+            account: {
+              id: "cc1",
+              name: "Card",
+              type: AccountType.credit_card,
+              institution: null,
+              last4: null,
+              active: true,
+              notes: null,
+              createdAt: new Date(),
+              updatedAt: new Date()
+            },
+            merchantName: "ZOMATO",
+            rawDescription: "ZOMATO ORDER",
+            normalizedDescription: "zomato order",
+            type: TransactionType.expense,
+            categoryId: "food",
+            category: {
+              id: "food",
+              name: "Food Delivery",
+              parentCategoryId: null,
+              icon: null,
+              color: null,
+              expectedMonthlyAmount: null,
+              active: true,
+              createdAt: new Date(),
+              updatedAt: new Date()
+            },
+            subcategory: null,
+            confidence: "high",
+            isShared: false,
+            splitwiseGroup: null,
+            personalShareAmount: null,
+            excludeFromSpending: false,
+            excludeReason: null,
+            sourceFileId: null,
+            notes: null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          },
+          {
+            id: "tx2",
+            date: new Date("2026-04-05"),
+            amount: dec(1500),
+            direction: TransactionDirection.outflow,
+            accountId: "bank1",
+            account: {
+              id: "bank1",
+              name: "Bank",
+              type: AccountType.bank_account,
+              institution: null,
+              last4: null,
+              active: true,
+              notes: null,
+              createdAt: new Date(),
+              updatedAt: new Date()
+            },
+            merchantName: "HDFC",
+            rawDescription: "CREDIT CARD PAYMENT",
+            normalizedDescription: "credit card payment",
+            type: TransactionType.transfer,
+            categoryId: null,
+            category: null,
+            subcategory: null,
+            confidence: "high",
+            isShared: false,
+            splitwiseGroup: null,
+            personalShareAmount: null,
+            excludeFromSpending: false,
+            excludeReason: null,
+            sourceFileId: null,
+            notes: null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ],
+        sharedAdjustments: [],
+        monthlyAdjustments: [
+          {
+            id: "income",
+            monthStart: period.startDate,
+            monthEnd: period.endDate,
+            view: MonthlyAdjustmentView.summary,
+            label: "Salary",
+            amount: dec(10000),
+            direction: TransactionDirection.inflow,
+            transactionType: TransactionType.income,
+            categoryId: null,
+            accountId: null,
+            notes: null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ]
+      },
+      period
+    );
+
+    expect(summary.expenseTotal).toBe(1500);
+    expect(summary.transferTotal).toBe(1500);
+    expect(summary.creditCardSpend).toBe(1500);
+  });
+
+  it("applies shared reductions to personal expense analytics", () => {
+    const summary = computeMonthlySummary(
+      {
+        transactions: [],
+        sharedAdjustments: [
+          {
+            id: "shared-1",
+            monthStart: period.startDate,
+            monthEnd: period.endDate,
+            categoryId: "groceries",
+            description: "Partner owes me",
+            amount: dec(2000),
+            adjustmentType: SharedAdjustmentType.reduce_expense,
+            notes: null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ],
+        monthlyAdjustments: [
+          {
+            id: "expense",
+            monthStart: period.startDate,
+            monthEnd: period.endDate,
+            view: MonthlyAdjustmentView.summary,
+            label: "Expenses",
+            amount: dec(8000),
+            direction: TransactionDirection.outflow,
+            transactionType: TransactionType.expense,
+            categoryId: null,
+            accountId: null,
+            notes: null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ]
+      },
+      period
+    );
+
+    expect(summary.expenseTotal).toBe(6000);
+    expect(summary.sharedAdjustmentTotal).toBe(-2000);
+  });
+
+  it("combines category adjustments with transaction-level spending", () => {
+    const rows = computeCategorySpend(
+      {
+        transactions: [
+          {
+            id: "tx3",
+            date: new Date("2026-04-06"),
+            amount: dec(2200),
+            direction: TransactionDirection.outflow,
+            accountId: "bank1",
+            account: {
+              id: "bank1",
+              name: "Bank",
+              type: AccountType.bank_account,
+              institution: null,
+              last4: null,
+              active: true,
+              notes: null,
+              createdAt: new Date(),
+              updatedAt: new Date()
+            },
+            merchantName: "Blinkit",
+            rawDescription: "BLINKIT",
+            normalizedDescription: "blinkit",
+            type: TransactionType.expense,
+            categoryId: "groceries",
+            category: {
+              id: "groceries",
+              name: "Groceries",
+              parentCategoryId: null,
+              icon: null,
+              color: null,
+              expectedMonthlyAmount: null,
+              active: true,
+              createdAt: new Date(),
+              updatedAt: new Date()
+            },
+            subcategory: null,
+            confidence: "high",
+            isShared: true,
+            splitwiseGroup: null,
+            personalShareAmount: dec(1200),
+            excludeFromSpending: false,
+            excludeReason: null,
+            sourceFileId: null,
+            notes: null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ],
+        sharedAdjustments: [],
+        monthlyAdjustments: [
+          {
+            id: "cat-1",
+            monthStart: period.startDate,
+            monthEnd: period.endDate,
+            view: MonthlyAdjustmentView.category,
+            label: "Rent",
+            amount: dec(18000),
+            direction: TransactionDirection.outflow,
+            transactionType: TransactionType.expense,
+            categoryId: "rent",
+            accountId: null,
+            notes: null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ]
+      },
+      [
+        { id: "groceries", name: "Groceries", expectedMonthlyAmount: 8000 },
+        { id: "rent", name: "Housing / Rent", expectedMonthlyAmount: 18000 }
+      ]
+    );
+
+    expect(rows.find((row) => row.categoryId === "groceries")?.amount).toBe(1200);
+    expect(rows.find((row) => row.categoryId === "rent")?.amount).toBe(18000);
+  });
+
+  it("detects duplicates using account, date, amount, and normalized description", () => {
+    const fingerprint = buildTransactionFingerprint({
+      accountId: "acc1",
+      amount: 123.45,
+      date: new Date("2026-04-01"),
+      normalizedDescription: "zomato ltd bangalore"
+    });
+
+    expect(
+      detectDuplicate(
+        {
+          accountId: "acc1",
+          amount: 123.45,
+          date: new Date("2026-04-01"),
+          normalizedDescription: "zomato ltd bangalore"
+        },
+        new Set([fingerprint])
+      )
+    ).toBe(true);
+  });
+});
