@@ -2,7 +2,7 @@
 
 Finanx is a local personal finance app. Import bank and card statements to see what you earned, spent, and invested each month. Your ledger lives in SQLite.
 
-Explore the [static demo](docs/demo/index.html) with sample data. From a local checkout, open `docs/demo/index.html` in your browser.
+Explore the [interactive demo](docs/demo/index.html) from a local checkout. Open `docs/demo/index.html` in your browser to switch months, filter fictional transactions, confirm a sample repayment and see its effect on spending. **Reset demo** restores the starting state.
 
 ![Monthly dashboard with earned, spent, and invested totals and a comparison with the previous month](docs/screenshots/dashboard.png)
 
@@ -80,6 +80,8 @@ Use **Review → Transfers** for card bills and moves between your accounts. Con
 For someone’s share of rent, a meal or a gift, edit the incoming credit in **Transactions**, choose **Split Settlement**, select the original expense and save. The credit keeps its bank date. It reduces Spent in the original expense month and category, even across years. Multiple people can pay back the same expense. If you already recorded your personal share or excluded the original expense, the linked credit has no additional effect on spending. Unlinked repayments and merchant refunds reduce spending when received.
 
 ## Demo
+
+To publish the interactive demo, set **Settings → Pages → Source** to **GitHub Actions**. Run **Deploy Finanx demo** from the Actions tab. Future demo changes on `main` deploy automatically. The workflow publishes only `docs/demo`, and its deployment output gives you the public URL for your portfolio.
 
 All screenshots use sample data. They show an earlier layout where **Overview** was called **Month**.
 
