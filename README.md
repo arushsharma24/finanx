@@ -2,6 +2,8 @@
 
 Finanx is a local personal finance app. Import bank and card statements to see what you earned, spent, and invested each month. Your ledger lives in SQLite.
 
+Explore the [static demo](docs/demo/index.html) with sample data. From a local checkout, open `docs/demo/index.html` in your browser.
+
 ![Monthly dashboard with earned, spent, and invested totals and a comparison with the previous month](docs/screenshots/dashboard.png)
 
 ## Run locally
@@ -20,9 +22,10 @@ Open [localhost:3000](http://127.0.0.1:3000).
 ## Review a month
 
 1. **Accounts** — Add your bank accounts and credit cards.
-2. **Import** — Upload CSV or Excel statements, or unlocked HDFC and ICICI credit-card PDFs. Check the preview, confirm the import, and review monthly statement coverage.
+2. **Import** — Upload CSV or Excel statements, or unlocked HDFC and ICICI credit-card PDFs. Check the preview, confirm the import, and review monthly statement coverage. The receipt shows debit and credit totals, duplicates, and why rows were skipped. Its ledger link includes every month covered by the import.
 3. **Review** — Resolve items that change your totals, such as card repayments and investment contributions. Categorize purchases when you want a more detailed breakdown.
-4. **Month** — Compare months and click a total to see the transactions behind it. Use **Transactions** for custom filters and grouped totals.
+4. **Overview** — Compare all recorded activity or choose **Same sources** to compare accounts with statement or transaction evidence in both months. Click Earned, Spent or Invested to see the transactions behind the total. Coverage indicators show which totals are still partial. Switch to **Year** or **5 years** for a longer view.
+5. **Transactions** — Filter or edit entries and group totals by category, account or other dimensions. **Uncategorized** and low-confidence entries have separate filters. Totals cover all matching rows across pages.
 
 ## Organize spending
 
@@ -40,15 +43,17 @@ Finanx sends prompts to Ollama at `127.0.0.1:11434` and rejects remote models. O
 
 ### Review suggested categories
 
-Go to **Review → AI category assistant**. Choose Fast or Deep and request suggestions for up to five expenses. Each request uses the entry’s description, display name, notes and active category paths. Choose **Archived labels only** to focus on older labels. The assistant skips manual decisions, credits and other transaction types.
+Go to **Review → AI category assistant**. Choose Fast or Deep and request suggestions for up to five expenses. Suggestions use the amount, description, display name, notes, active category paths and prior categories you confirmed for the same payee on the same account. Eligible unclear expenses of ₹25 or less can get an **Other** or **Miscellaneous** suggestion. Choose **Archived labels only** to focus on older labels. The assistant skips manual decisions, credits and other transaction types.
 
 Read the reasons as suggestions. Change any category in the dropdown, then tick **Apply** beside each choice you approve. **Apply selected and continue** saves those categories as manual decisions. Return to the start to revisit unchecked expenses. No model output creates a rule or changes transaction types.
 
 ### Check an import
 
-After selecting a PDF in **Import**, choose **Identify PDF with local AI** for an issuer and statement type estimate. The Deep profile receives up to 20 lines from page one with digits hidden. The estimate leaves the account selector and supported PDF formats unchanged.
+After selecting a PDF in **Import**, choose **Identify PDF with local AI** for an issuer and statement type estimate. The Deep profile receives up to 20 lines from page one with digits hidden. Finanx can suggest an existing card from matching statement details. For supported PDFs, the preview names the parser used.
 
 For bank and card CSV or Excel files, open **Change column mapping** and choose **Suggest columns with local AI**. Only column headings go to Deep. Review the proposal before choosing **Use suggested columns**, check date order and signs, then **Build preview**. Import confirmation remains a separate step.
+
+The preview can also surface category suggestions from confirmed history and possible refund matches from the statement and ledger. Check refund hints during review before changing any transaction type.
 
 ## Review investments
 
@@ -76,7 +81,7 @@ For someone’s share of rent, a meal or a gift, edit the incoming credit in **T
 
 ## Demo
 
-All screenshots use sample data.
+All screenshots use sample data. They show an earlier layout where **Overview** was called **Month**.
 
 ### Transactions
 

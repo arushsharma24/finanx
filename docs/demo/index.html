@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore Finanx, a local personal finance app, with a sample month of income, spending and investments.">
+  <title>Finanx Demo</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f3f7f6;
+      --surface: #fff;
+      --ink: #142429;
+      --muted: #495f63;
+      --accent: #006d72;
+      --line: #cedddb;
+      font-family: system-ui, sans-serif;
+      background: var(--canvas);
+      color: var(--ink);
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.55; }
+    a { color: var(--accent); text-underline-offset: .22em; }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 5px; }
+    .wrap { width: min(72rem, calc(100% - 2rem)); margin-inline: auto; }
+
+    .site-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .5rem 2rem;
+      padding-block: 1.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .brand { font-size: 1.25rem; font-weight: 750; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+    nav a { font-weight: 600; }
+    .intro { padding-block: clamp(2.5rem, 7vw, 5rem) 1.75rem; }
+    h1, h2, p, figure { margin: 0; }
+    h1 { max-width: 16ch; font-size: clamp(2.6rem, 6vw, 5rem); line-height: 1.02; letter-spacing: -.055em; }
+    h2 { font-size: clamp(1.4rem, 3vw, 2rem); line-height: 1.2; letter-spacing: -.025em; }
+    p { color: var(--muted); }
+    .intro p { max-width: 56ch; margin-top: 1rem; font-size: 1.125rem; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; overflow: hidden; }
+    .panel figcaption { padding: clamp(1rem, 3vw, 1.75rem); }
+    .panel p, .workflow p { margin-top: .55rem; }
+    .panel a { display: block; }
+    .panel a:focus-visible { outline-offset: -5px; }
+    .panel img { display: block; width: 100%; height: auto; border-top: 1px solid var(--line); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+    .tour { margin-top: 1.25rem; }
+    .workflow { margin-block: 1.25rem 3rem; }
+    .workflow section { border-top: 1px solid var(--line); padding-block: 1.25rem; }
+    footer { border-top: 1px solid var(--line); padding-block: 1.25rem 2rem; }
+
+    @media (max-width: 44rem) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header wrap">
+    <span class="brand">Finanx</span>
+    <nav aria-label="Demo">
+      <a href="#overview">Overview</a>
+      <a href="#transactions">Transactions</a>
+      <a href="#review">Review</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <div class="intro">
+      <h1>A month of money in Finanx</h1>
+      <p>Explore a sample ledger to see how Finanx tracks what you earned, spent and invested. Select a screenshot to view it at full size.</p>
+    </div>
+
+    <figure class="panel" id="overview">
+      <figcaption>
+        <h2>See the month at a glance</h2>
+        <p>Compare months and trace each total to its transactions. Coverage indicators show where statements or reviews are still pending.</p>
+      </figcaption>
+      <a href="../screenshots/dashboard.png">
+        <img src="../screenshots/dashboard.png" width="1440" height="1000" alt="Sample November dashboard with income of ₹1,10,775, spending of ₹62,340 and investments of ₹24,000, all marked partial">
+      </a>
+    </figure>
+
+    <div class="grid tour">
+      <figure class="panel" id="transactions">
+        <figcaption>
+          <h2>Find the entries behind a total</h2>
+          <p>Filter the ledger by account, category or type. Group the results to see where your money went.</p>
+        </figcaption>
+        <a href="../screenshots/transactions.png">
+          <img src="../screenshots/transactions.png" width="1440" height="1000" loading="lazy" alt="Sample transaction filters and spending totals grouped by category">
+        </a>
+      </figure>
+
+      <figure class="panel" id="review">
+        <figcaption>
+          <h2>Review what changes the totals</h2>
+          <p>Match both sides of a transfer, check a card repayment or assign an investment contribution to a destination.</p>
+        </figcaption>
+        <a href="../screenshots/review.png">
+          <img src="../screenshots/review.png" width="1440" height="1000" loading="lazy" alt="Sample review queue with proposed card repayment and investment corrections">
+        </a>
+      </figure>
+    </div>
+
+    <div class="grid workflow">
+      <section>
+        <h2>Import and check statements</h2>
+        <p>Preview CSV, Excel and supported card PDFs. See duplicates and skipped rows in the receipt. Optional local AI can suggest column mappings and expense categories for you to review.</p>
+      </section>
+      <section>
+        <h2>Track holdings and contributions</h2>
+        <p>Record buys, sells and dated prices in Portfolio. Link holdings activity to bank contributions so it adds context to your monthly totals without counting the money twice.</p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="wrap">
+    <p>The screenshots use sample data and show an earlier layout where Overview was called Month.</p>
+  </footer>
+</body>
+</html>
