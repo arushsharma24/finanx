@@ -50,44 +50,71 @@ function amountFor(entries, metric) {
   return metric.sign * total(entries.filter(({ type }) => metric.types.includes(type)));
 }
 
+function metricBreakdown(entries, metric) {
+  const groups = new Map();
+  for (const { amount, category, type } of entries) {
+    if (metric.types.includes(type)) {
+      groups.set(category, (groups.get(category) ?? 0) + amount * metric.sign);
+    }
+  }
+  const ranked = [...groups].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3);
+  const largest = Math.abs(ranked[0]?.[1] ?? 0) || 1;
+  return ranked.map(([category, amount]) => `<li class="breakdown-row">
+    <span>${category}</span><span class="amount">${currency(amount)}</span>
+    <span class="bar-track" aria-hidden="true">
+      <span class="bar-fill" style="width: ${Math.abs(amount) / largest * 100}%"></span>
+    </span>
+  </li>`).join("");
+}
+
 function drawOverview() {
   const entries = ledger();
   const previous = month.value === "2026-11" ? ledger("2026-10") : null;
-  const spending = new Map();
-  for (const { amount, category, type } of entries) {
-    if (metrics[1].types.includes(type)) spending.set(category, (spending.get(category) ?? 0) - amount);
-  }
-  const categories = [...spending.entries()].sort((a, b) => b[1] - a[1]);
-  const maxSpend = categories[0]?.[1] ?? 1;
+  const pending = previous && !repaymentConfirmed;
 
   view.innerHTML = `
     <section class="card panel">
       <h1>${month.selectedOptions[0].text}</h1>
-      <p>${month.value === "2026-11" && !repaymentConfirmed ? "One suggested repayment match is pending review." : "Sample statements reviewed."}</p>
+      <section class="card statement-status">
+        <strong>Monthly files</strong>
+        <p>Both sample statements are included.</p>
+      </section>
       <div class="metrics">
         ${metrics.map((metric) => {
           const amount = amountFor(entries, metric);
-          const change = previous ? amount - amountFor(previous, metric) : null;
+          const slug = metric.label.toLowerCase();
+          const href = "#transactions/" + slug;
+          const partial = pending && metric.label === "Spent";
           return `<article class="metric card">
-            <h2>${metric.label}</h2>
-            <a href="#transactions/${metric.label.toLowerCase()}" aria-label="View ${metric.label.toLowerCase()} transactions, ${currency(amount)}">${currency(amount)}</a>
+            <h2>${metric.label} <span class="badge">${partial ? "Partial" : "Reviewed"}</span></h2>
+            <a class="metric-total" href="${href}" aria-label="View ${slug} transactions, ${currency(amount)}">${currency(amount)}</a>
             <p>${metric.description}</p>
-            ${change === null ? "" : `<p>${change > 0 ? "+" : ""}${currency(change)} vs October</p>`}
+            <ul class="rows">${metricBreakdown(entries, metric)}</ul>
+            <div class="metric-links">
+              <a href="${href}">Explore ${slug} →</a>
+              ${metric.label === "Invested" ? '<a href="#portfolio">Portfolio</a>' : ""}
+              ${partial ? '<a href="#review">Review spent</a>' : ""}
+            </div>
           </article>`;
         }).join("")}
+      </div>
+      <div class="overview-footer">
+        <p>Coverage follows the sample statements and review decisions.</p>
+        <a href="#review">Transfers &amp; repayments</a>
       </div>
     </section>
     <div class="overview-grid">
       <section class="card panel">
-        <h2>Spending by category</h2>
-        <ul class="rows">${categories.map(([category, amount]) => `<li>
-          <span>${category}</span><span class="amount">${currency(amount)}</span>
-          <meter aria-label="${category}" min="0" max="${maxSpend}" value="${amount}"></meter>
-        </li>`).join("")}</ul>
+        <h2>What changed</h2>
+        ${previous ? `<p>October 2026 → November 2026 · Recorded totals</p>
+          <ul class="rows">${metrics.map((metric) => {
+            const change = amountFor(entries, metric) - amountFor(previous, metric);
+            return `<li class="change-row"><a href="#transactions/${metric.label.toLowerCase()}">${metric.label} · ${change > 0 ? "+" : ""}${currency(change)}</a></li>`;
+          }).join("")}</ul>` : "<p>October is the first month in the sample ledger.</p>"}
       </section>
       <section class="card panel">
         <h2>What needs attention</h2>
-        <p>${month.value === "2026-11" && !repaymentConfirmed ? "The bank debit for a card payment is still counted in Spent." : "No pending corrections for this month."}</p>
+        <p>${pending ? "The bank debit for a card payment is still counted in Spent." : "No pending corrections for this month."}</p>
         <p><a href="#review">Open review</a></p>
       </section>
     </div>`;
