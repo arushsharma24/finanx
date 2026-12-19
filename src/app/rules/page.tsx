@@ -1,3 +1,6 @@
+import { deleteScopedTypeRule } from "@/app/review/actions";
+import { prisma } from "@/lib/prisma";
+import { toTitleCase } from "@/lib/utils";
 import { createRuleAction, deleteRuleAction } from "@/app/actions";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
@@ -7,11 +10,21 @@ import { Select } from "@/components/ui/select";
 import { getReferenceData } from "@/lib/finance/queries";
 
 export default async function RulesPage() {
-  const { accounts, categories, rules } = await getReferenceData();
+  const [{ accounts, categories, rules }, scoped] = await Promise.all([getReferenceData(), prisma.scopedTypeRule.findMany({ orderBy: { createdAt: "desc" } })]);
 
   return (
     <AppShell pathname="/rules">
       <div className="space-y-6">
+        {scoped.length > 0 && <Card>
+          <CardHeader><CardTitle>Remembered type decisions</CardTitle></CardHeader>
+          <CardContent className="divide-y">
+            {scoped.map((rule) => <form action={deleteScopedTypeRule} key={rule.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+              <input type="hidden" name="rule" value={rule.id} />
+              <span>{rule.payee} · {accounts.find(({ id }) => id === rule.accountId)?.name ?? "Inactive account"} · {rule.direction} → {toTitleCase(rule.type)}</span>
+              <Button type="submit" variant="outline">Stop applying</Button>
+            </form>)}
+          </CardContent>
+        </Card>}
         <Card>
           <CardHeader>
             <CardTitle>Create rule</CardTitle>
@@ -72,7 +85,7 @@ export default async function RulesPage() {
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border bg-white/70">
+              <tbody className="divide-y divide-border bg-card/70">
                 {rules.map((rule) => (
                   <tr key={rule.id}>
                     <td className="px-4 py-3">{rule.matchText}</td>

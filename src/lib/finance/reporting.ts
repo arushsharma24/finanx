@@ -1,220 +1,87 @@
-import {
-  AccountType,
-  MonthlyAdjustmentView,
-  SharedAdjustmentType,
-  TransactionDirection,
-  TransactionType
-} from "@prisma/client";
+import { computeContributions, sumContributions, toPaise, type Contribution } from "./contributions";
 
 import type {
   CategorySpendRow,
   MonthlyInsight,
   MonthlySummary,
   ReportingPeriod,
-  SummaryInput,
-  TransactionWithRelations
+  SummaryInput
 } from "./types";
 
-function decimalToNumber(value: unknown) {
-  if (typeof value === "number") {
-    return value;
-  }
-
-  if (typeof value === "string") {
-    return Number(value);
-  }
-
-  if (value && typeof value === "object" && "toNumber" in value && typeof value.toNumber === "function") {
-    return value.toNumber();
-  }
-
-  return 0;
+function adjustmentPaise(row: SummaryInput["monthlyAdjustments"][number]) {
+  return toPaise(row.amount) * (row.transactionType === "refund" ? -1 : 1);
 }
 
-function personalExpenseFromTransaction(transaction: TransactionWithRelations) {
-  if (transaction.excludeFromSpending) {
-    return 0;
-  }
-
-  if (transaction.type !== TransactionType.expense) {
-    return 0;
-  }
-
-  return transaction.isShared && transaction.personalShareAmount != null
-    ? decimalToNumber(transaction.personalShareAmount)
-    : decimalToNumber(transaction.amount);
-}
-
-function sumAdjustmentsForType(input: SummaryInput["monthlyAdjustments"], transactionType: TransactionType) {
-  return input
-    .filter((adjustment) => adjustment.view === MonthlyAdjustmentView.summary && adjustment.transactionType === transactionType)
-    .reduce((sum, adjustment) => sum + decimalToNumber(adjustment.amount), 0);
-}
-
-function sumSourceAdjustments(
-  input: SummaryInput["monthlyAdjustments"],
-  predicate: (label: string) => boolean
-) {
-  return input
-    .filter((adjustment) => adjustment.view === MonthlyAdjustmentView.source && predicate(adjustment.label.toLowerCase()))
-    .reduce((sum, adjustment) => sum + decimalToNumber(adjustment.amount), 0);
-}
-
-export function computeMonthlySummary(input: SummaryInput, _period: ReportingPeriod): MonthlySummary {
-  const incomeFromTransactions = input.transactions
-    .filter((transaction) => transaction.type === TransactionType.income && transaction.direction === TransactionDirection.inflow)
-    .reduce((sum, transaction) => sum + decimalToNumber(transaction.amount), 0);
-
-  const reimbursementFromTransactions = input.transactions
-    .filter((transaction) => transaction.type === TransactionType.reimbursement)
-    .reduce((sum, transaction) => sum + decimalToNumber(transaction.amount), 0);
-
-  const investmentFromTransactions = input.transactions
-    .filter((transaction) => transaction.type === TransactionType.investment)
-    .reduce((sum, transaction) => sum + decimalToNumber(transaction.amount), 0);
-
-  const transferFromTransactions = input.transactions
-    .filter((transaction) => transaction.type === TransactionType.transfer)
-    .reduce((sum, transaction) => sum + decimalToNumber(transaction.amount), 0);
-
-  const refundFromTransactions = input.transactions
-    .filter((transaction) => transaction.type === TransactionType.refund)
-    .reduce((sum, transaction) => sum + decimalToNumber(transaction.amount), 0);
-
-  const expenseFromTransactions = input.transactions.reduce(
-    (sum, transaction) => sum + personalExpenseFromTransaction(transaction),
-    0
-  );
-
-  const sharedAdjustmentTotal = input.sharedAdjustments.reduce((sum, adjustment) => {
-    const amount = decimalToNumber(adjustment.amount);
-    return sum + (adjustment.adjustmentType === SharedAdjustmentType.increase_expense ? amount : -amount);
-  }, 0);
-
-  const summaryIncome = incomeFromTransactions + sumAdjustmentsForType(input.monthlyAdjustments, TransactionType.income);
-  const summaryReimbursement =
-    reimbursementFromTransactions + sumAdjustmentsForType(input.monthlyAdjustments, TransactionType.reimbursement);
-  const summaryInvestment =
-    investmentFromTransactions + sumAdjustmentsForType(input.monthlyAdjustments, TransactionType.investment);
-  const summaryTransfer =
-    transferFromTransactions + sumAdjustmentsForType(input.monthlyAdjustments, TransactionType.transfer);
-  const summaryRefund = refundFromTransactions + sumAdjustmentsForType(input.monthlyAdjustments, TransactionType.refund);
-  const summaryExpense =
-    expenseFromTransactions +
-    sumAdjustmentsForType(input.monthlyAdjustments, TransactionType.expense) +
-    sumAdjustmentsForType(input.monthlyAdjustments, TransactionType.adjustment) +
-    sharedAdjustmentTotal -
-    summaryRefund;
-
-  const grossIncome = summaryIncome + summaryReimbursement;
-  const leftover = grossIncome - summaryExpense - summaryInvestment;
-  const savingsRate = grossIncome > 0 ? (leftover / grossIncome) * 100 : 0;
-
-  const creditCardSpendFromTransactions = input.transactions
-    .filter((transaction) => transaction.account.type === AccountType.credit_card && transaction.type === TransactionType.expense)
-    .reduce((sum, transaction) => sum + personalExpenseFromTransaction(transaction), 0);
-
-  const bankSpendFromTransactions = input.transactions
-    .filter((transaction) =>
-      (transaction.account.type === AccountType.bank_account ||
-        transaction.account.type === AccountType.cash ||
-        transaction.account.type === AccountType.wallet) &&
-      transaction.type === TransactionType.expense
-    )
-    .reduce((sum, transaction) => sum + personalExpenseFromTransaction(transaction), 0);
+export function computeMonthlySummary(input: SummaryInput, _period: ReportingPeriod, rows = computeContributions(input)): MonthlySummary {
+  const { earned, spent, invested, reimbursed } = sumContributions(rows);
+  const sourceAdjustments = input.monthlyAdjustments.filter((row) => row.view === "source");
+  const cardAdjustments = sourceAdjustments
+    .filter((row) => !/upi|cash/i.test(row.label))
+    .reduce((sum, row) => sum + adjustmentPaise(row), 0);
+  const totalSourceAdjustments = sourceAdjustments.reduce((sum, row) => sum + adjustmentPaise(row), 0);
+  const sum = (predicate: (row: Contribution) => boolean) =>
+    rows.reduce((total, row) => total + (predicate(row) ? row.paise : 0), 0);
+  const historicalSpend = sum((row) => row.metric === "spent" && row.source === "summary");
+  const sourceReconciliation = historicalSpend - totalSourceAdjustments;
+  const cardSpend = sum((row) => row.metric === "spent" && row.card) + cardAdjustments;
+  const unallocated = earned + reimbursed - spent - invested;
 
   return {
-    incomeTotal: grossIncome,
-    expenseTotal: summaryExpense,
-    investmentTotal: summaryInvestment,
-    transferTotal: summaryTransfer,
-    reimbursementTotal: summaryReimbursement,
-    refundTotal: summaryRefund,
-    sharedAdjustmentTotal,
-    leftover,
-    savingsRate,
-    creditCardSpend:
-      creditCardSpendFromTransactions +
-      sumSourceAdjustments(input.monthlyAdjustments, (label) => !label.includes("upi") && !label.includes("cash")),
-    upiBankSpend:
-      bankSpendFromTransactions + sumSourceAdjustments(input.monthlyAdjustments, (label) => label.includes("upi") || label.includes("cash"))
+    earnedTotal: earned / 100,
+    incomeTotal: (earned + reimbursed) / 100,
+    expenseTotal: spent / 100,
+    investmentTotal: invested / 100,
+    investmentWithdrawals: -sum((row) => row.metric === "invested" && row.paise < 0) / 100,
+    transferTotal: rows.reduce((total, row) => total + (row.type === "transfer" ? row.originalPaise : 0), 0) / 100,
+    reimbursementTotal: reimbursed / 100,
+    refundTotal: -sum((row) => row.metric === "spent" && row.type === "refund") / 100,
+    sharedAdjustmentTotal: sum((row) => row.source === "shared") / 100,
+    leftover: unallocated / 100,
+    savingsRate: earned + reimbursed > 0 ? unallocated / (earned + reimbursed) * 100 : 0,
+    creditCardSpend: cardSpend / 100,
+    upiBankSpend: (spent - cardSpend - sourceReconciliation) / 100,
+    sourceReconciliation: sourceReconciliation / 100,
+    splitSettlementTotal: -sum((row) => row.metric === "spent" && row.type === "split_settlement") / 100
   };
 }
 
 export function computeCategorySpend(
   input: SummaryInput,
-  categories: Array<{ id: string; name: string; expectedMonthlyAmount: unknown }>
+  categories: Array<{ id: string; name: string; expectedMonthlyAmount: unknown }>,
+  rows = computeContributions(input)
 ) {
-  const categoryMap = new Map<string, CategorySpendRow>();
+  const categoryMap = new Map(categories.map((category) => [category.id, {
+    categoryId: category.id, categoryName: category.name, paise: 0, cardPaise: 0,
+    hasExpected: category.expectedMonthlyAmount != null,
+    expectedPaise: category.expectedMonthlyAmount == null ? 0 : toPaise(String(category.expectedMonthlyAmount))
+  }]));
+  const uncategorized = { categoryId: "uncategorized", categoryName: "Uncategorized", paise: 0, cardPaise: 0, expectedPaise: 0, hasExpected: false };
+  categoryMap.set(uncategorized.categoryId, uncategorized);
 
-  for (const category of categories) {
-    categoryMap.set(category.id, {
-      categoryId: category.id,
-      categoryName: category.name,
-      amount: 0,
-      expectedAmount: decimalToNumber(category.expectedMonthlyAmount),
-      difference: 0
+  for (const row of rows) {
+    if (row.metric !== "spent" || row.source === "summary") continue;
+    const category = categoryMap.get(row.categoryId ?? "") ?? uncategorized;
+    category.paise += row.paise;
+    if (row.card) category.cardPaise += row.paise;
+  }
+  const adjustments = input.monthlyAdjustments.filter((row) => row.view === "category");
+  for (const row of adjustments) {
+    (categoryMap.get(row.categoryId ?? "") ?? uncategorized).paise += adjustmentPaise(row);
+  }
+  if (adjustments.length || rows.some((row) => row.source === "summary" && row.metric === "spent")) {
+    const paise = rows.reduce((total, row) => total + (row.source === "summary" && row.metric === "spent" ? row.paise : 0), 0)
+      - adjustments.reduce((total, row) => total + adjustmentPaise(row), 0);
+    categoryMap.set("summary-reconciliation", {
+      categoryId: "summary-reconciliation", categoryName: "Summary reconciliation", paise, cardPaise: 0, expectedPaise: 0, hasExpected: false
     });
   }
 
-  for (const adjustment of input.monthlyAdjustments) {
-    if (adjustment.view !== MonthlyAdjustmentView.category || !adjustment.categoryId) {
-      continue;
-    }
-
-    const row = categoryMap.get(adjustment.categoryId);
-    if (!row) {
-      continue;
-    }
-
-    const signedAmount =
-      adjustment.transactionType === TransactionType.refund
-        ? -decimalToNumber(adjustment.amount)
-        : decimalToNumber(adjustment.amount);
-
-    row.amount += signedAmount;
-  }
-
-  for (const transaction of input.transactions) {
-    if (
-      !transaction.categoryId ||
-      transaction.excludeFromSpending ||
-      !(transaction.type === TransactionType.expense || transaction.type === TransactionType.refund)
-    ) {
-      continue;
-    }
-
-    const row = categoryMap.get(transaction.categoryId);
-    if (!row) {
-      continue;
-    }
-
-    row.amount +=
-      transaction.type === TransactionType.refund
-        ? -decimalToNumber(transaction.amount)
-        : personalExpenseFromTransaction(transaction);
-  }
-
-  for (const adjustment of input.sharedAdjustments) {
-    if (!adjustment.categoryId) {
-      continue;
-    }
-
-    const row = categoryMap.get(adjustment.categoryId);
-    if (!row) {
-      continue;
-    }
-
-    const amount = decimalToNumber(adjustment.amount);
-    row.amount += adjustment.adjustmentType === SharedAdjustmentType.increase_expense ? amount : -amount;
-  }
-
   return [...categoryMap.values()]
-    .map((row) => ({
-      ...row,
-      difference: row.amount - row.expectedAmount
+    .filter((row) => row.paise !== 0 || row.hasExpected)
+    .map(({ paise, expectedPaise, cardPaise, ...row }) => ({
+      ...row, amount: paise / 100, cardAmount: cardPaise / 100, otherAmount: (paise - cardPaise) / 100,
+      expectedAmount: expectedPaise / 100, difference: (paise - expectedPaise) / 100
     }))
-    .filter((row) => row.amount !== 0 || row.expectedAmount !== 0)
     .sort((a, b) => b.amount - a.amount);
 }
 
@@ -238,7 +105,7 @@ export function generateMonthlyInsights(summary: MonthlySummary, categorySpend: 
   }
 
   const overBudgetCategory = categorySpend
-    .filter((row) => row.expectedAmount > 0 && row.difference > Math.max(2000, row.expectedAmount * 0.25))
+    .filter((row) => row.hasExpected && row.difference > Math.max(2000, row.expectedAmount * 0.25))
     .sort((a, b) => b.difference - a.difference)[0];
 
   if (overBudgetCategory) {
@@ -259,8 +126,8 @@ export function generateMonthlyInsights(summary: MonthlySummary, categorySpend: 
 
   insights.push({
     id: "leftover",
-    title: "Leftover after spending and investing",
-    detail: `This period closes with ${summary.leftover.toFixed(2)} left over.`
+    title: "Unallocated for the month",
+    detail: `Earned plus reimbursements, less spending and net investments, comes to ${summary.leftover.toFixed(2)}.`
   });
 
   return insights;

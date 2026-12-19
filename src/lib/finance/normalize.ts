@@ -1,12 +1,11 @@
-import { ConfidenceLevel, TransactionDirection, TransactionType } from "@prisma/client";
+import { AccountType, ConfidenceLevel, TransactionDirection, TransactionType } from "@prisma/client";
 
 import type { NormalizedCandidateTransaction } from "./types";
 
-const INVESTMENT_KEYWORDS = ["sip", "zerodha", "indmoney", "mutual fund"];
-const TRANSFER_KEYWORDS = ["credit card payment", "cc payment", "autopay", "transfer", "neft", "imps", "upi-self"];
-const REIMBURSEMENT_KEYWORDS = ["reimbursement", "expense claim"];
-const REFUND_KEYWORDS = ["refund", "reversal", "cashback reversal"];
-const INCOME_KEYWORDS = ["salary", "payroll", "bonus"];
+const INVESTMENTS = /\b(?:sip|zerodha|groww|indmoney|mutual funds?|ppf|nps)\b/;
+const TRANSFERS = /\b(?:credit card (?:payment|bill)|cc payment|cc [a-z0-9]+ autopay|payment on cred|cred club|autopay thank you|payment thank you|self transfer|own account transfer|upi self)\b/;
+const SPLIT_SETTLEMENT = /\b(?:splitwise|split settlement|split reimbursement)\b/;
+const REFUNDS = /\b(?:refund|chargeback|reversal|surcharge waiver)\b/;
 
 export function normalizeDescription(description: string) {
   return description
@@ -28,34 +27,21 @@ export function deriveMerchantName(description: string) {
 export function detectTransactionType(input: {
   description: string;
   direction: TransactionDirection;
+  accountType?: AccountType;
 }) {
-  const normalized = normalizeDescription(input.description);
+  const description = normalizeDescription(input.description);
+  const inflow = input.direction === TransactionDirection.inflow;
 
-  if (REIMBURSEMENT_KEYWORDS.some((keyword) => normalized.includes(keyword))) {
-    return TransactionType.reimbursement;
-  }
-
-  if (REFUND_KEYWORDS.some((keyword) => normalized.includes(keyword))) {
-    return TransactionType.refund;
-  }
-
-  if (INVESTMENT_KEYWORDS.some((keyword) => normalized.includes(keyword))) {
-    return TransactionType.investment;
-  }
-
-  if (TRANSFER_KEYWORDS.some((keyword) => normalized.includes(keyword))) {
+  if (TRANSFERS.test(description) || (inflow && input.accountType === AccountType.credit_card && description === "bbps payment received")) {
     return TransactionType.transfer;
   }
-
-  if (input.direction === TransactionDirection.inflow) {
-    if (INCOME_KEYWORDS.some((keyword) => normalized.includes(keyword))) {
-      return TransactionType.income;
-    }
-
-    return TransactionType.income;
-  }
-
-  return TransactionType.expense;
+  if (SPLIT_SETTLEMENT.test(description)) return TransactionType.split_settlement;
+  if (inflow && REFUNDS.test(description)) return TransactionType.refund;
+  if (input.accountType !== AccountType.credit_card && INVESTMENTS.test(description)) return TransactionType.investment;
+  if (inflow && input.accountType === AccountType.credit_card) return TransactionType.unknown;
+  if (inflow && /\b(?:reimbursement|expense claim)\b/.test(description)) return TransactionType.reimbursement;
+  if (inflow && /\bupi\b/.test(description) && !/\b(?:salary|payroll|interest)\b/.test(description)) return TransactionType.unknown;
+  return inflow ? TransactionType.income : TransactionType.expense;
 }
 
 export function normalizeCandidateTransaction(input: {
@@ -63,11 +49,13 @@ export function normalizeCandidateTransaction(input: {
   amount: number;
   direction: TransactionDirection;
   rawDescription: string;
+  accountType?: AccountType;
 }) {
   const normalizedDescription = normalizeDescription(input.rawDescription);
   const type = detectTransactionType({
     description: input.rawDescription,
-    direction: input.direction
+    direction: input.direction,
+    accountType: input.accountType
   });
 
   const candidate: NormalizedCandidateTransaction = {
@@ -78,7 +66,7 @@ export function normalizeCandidateTransaction(input: {
     merchantName: deriveMerchantName(input.rawDescription),
     normalizedDescription,
     type,
-    confidence: type === TransactionType.expense ? ConfidenceLevel.low : ConfidenceLevel.medium
+    confidence: (type === TransactionType.expense || type === TransactionType.unknown) ? ConfidenceLevel.low : ConfidenceLevel.medium
   };
 
   return candidate;

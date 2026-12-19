@@ -1,29 +1,31 @@
-import { addMonths, endOfMonth, format, parse, startOfMonth } from "date-fns";
-
 import type { ReportingPeriod } from "./types";
 
 export function createMonthPeriod(monthValue?: string | null): ReportingPeriod {
-  const parsedMonth = monthValue ? parse(`${monthValue}-01`, "yyyy-MM-dd", new Date()) : new Date();
-  const startDate = startOfMonth(parsedMonth);
-  const endDate = endOfMonth(parsedMonth);
+  const month = monthValue && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(monthValue) && !monthValue.startsWith("0000")
+    ? monthValue
+    : formatMonthValue(new Date());
+  const startDate = new Date(month + "-01T00:00:00.000Z");
+  const endDate = new Date(startDate);
+  endDate.setUTCMonth(endDate.getUTCMonth() + 1);
+  endDate.setTime(endDate.getTime() - 1);
 
   return {
     startDate,
     endDate,
-    label: format(startDate, "MMMM yyyy")
+    label: new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", month: "long", year: "numeric" }).format(startDate)
   };
 }
 
 export function formatMonthValue(date: Date) {
-  return format(date, "yyyy-MM");
+  return date.toISOString().slice(0, 7);
 }
 
 export function getRecentMonthValues(count = 6, from = new Date()) {
-  return Array.from({ length: count }, (_, index) => {
-    const date = addMonths(startOfMonth(from), -index);
-    return {
-      label: format(date, "MMMM yyyy"),
-      value: formatMonthValue(date)
-    };
+  const date = createMonthPeriod(formatMonthValue(from)).startDate;
+  return Array.from({ length: count }, () => {
+    const value = formatMonthValue(date);
+    const label = createMonthPeriod(value).label;
+    date.setUTCMonth(date.getUTCMonth() - 1);
+    return { label, value };
   });
 }

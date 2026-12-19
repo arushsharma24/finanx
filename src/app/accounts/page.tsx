@@ -1,59 +1,130 @@
-import { createAccountAction } from "@/app/actions";
+import { AccountType, type Account } from "@prisma/client";
+import Link from "next/link";
+
+import { createAccountAction, updateAccountAction } from "@/app/actions";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { getReferenceData } from "@/lib/finance/queries";
+import { headlineMetrics } from "@/lib/finance/contributions";
+import { accountCoverageRoles } from "@/lib/finance/import-coverage";
+import { prisma } from "@/lib/prisma";
+import { formatDateLabel, toTitleCase } from "@/lib/utils";
 
-export default async function AccountsPage() {
-  const { accounts } = await getReferenceData();
+function AccountForm({ account }: { account?: Account }) {
+  return (
+    <form action={account ? updateAccountAction : createAccountAction} className="grid gap-x-4 gap-y-3 md:grid-cols-2">
+      {account && <input name="id" type="hidden" value={account.id} />}
+      <label className="space-y-1 text-sm font-medium">
+        <span>Account name</span>
+        <Input defaultValue={account?.name} name="name" required />
+      </label>
+      <label className="space-y-1 text-sm font-medium">
+        <span>Account type</span>
+        <Select defaultValue={account?.type ?? AccountType.bank_account} name="type">
+          {Object.values(AccountType).map((type) => <option key={type} value={type}>{toTitleCase(type)}</option>)}
+        </Select>
+      </label>
+      <label className="space-y-1 text-sm font-medium">
+        <span>Institution</span>
+        <Input defaultValue={account?.institution ?? ""} name="institution" />
+      </label>
+      <label className="space-y-1 text-sm font-medium">
+        <span>Last four digits</span>
+        <Input defaultValue={account?.last4 ?? ""} inputMode="numeric" maxLength={4} name="last4" pattern="[0-9]{4}" />
+      </label>
+      <label className="space-y-1 text-sm font-medium md:col-span-2">
+        <span>Notes</span>
+        <Textarea defaultValue={account?.notes ?? ""} name="notes" />
+      </label>
+      <fieldset className="space-y-3 rounded-md border p-3 md:col-span-2">
+        <legend className="px-1 text-sm font-medium">Monthly coverage</legend>
+        <label className="block space-y-1 text-sm font-medium">
+          <span>Coverage roles</span>
+          <Select name="coverageMode" defaultValue={account?.coverageRoles == null ? "default" : "custom"}>
+            <option value="default">Use account type defaults</option>
+            <option value="custom">Use selected roles</option>
+          </Select>
+        </label>
+        <div className="flex flex-wrap gap-4 text-sm">
+          {headlineMetrics.map((metric) => (
+            <label key={metric} className="flex items-center gap-2">
+              <input type="checkbox" name="coverageRole" value={metric}
+                defaultChecked={accountCoverageRoles(account ?? { type: AccountType.bank_account, coverageRoles: null }).includes(metric)} />
+              {toTitleCase(metric)}
+            </label>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-sm font-medium">First tracked month
+            <Input type="month" name="trackedFromMonth" defaultValue={account?.trackedFromMonth ?? ""} />
+          </label>
+          <label className="space-y-1 text-sm font-medium">Last tracked month
+            <Input type="month" name="trackedThroughMonth" defaultValue={account?.trackedThroughMonth ?? ""} />
+          </label>
+        </div>
+        <p className="text-xs text-muted-foreground">A blank start uses the first evidence or account creation. Leave the end blank for an open account.</p>
+      </fieldset>
+      <Button className="justify-self-start" type="submit">{account ? "Save changes" : "Create account"}</Button>
+    </form>
+  );
+}
+
+export default async function AccountsPage({ searchParams }: { searchParams?: Promise<{ error?: string }> }) {
+  const [accounts, params] = await Promise.all([
+    prisma.account.findMany({
+      orderBy: [{ active: "desc" }, { name: "asc" }],
+      include: {
+        statementImports: {
+          where: { importStatus: "imported" },
+          orderBy: [{ importedAt: "desc" }, { createdAt: "desc" }],
+          take: 1,
+          select: { fileType: true, importedAt: true }
+        }
+      }
+    }),
+    searchParams
+  ]);
 
   return (
     <AppShell pathname="/accounts">
       <div className="space-y-6">
+        {params?.error === "metadata" && <p role="alert" className="text-sm text-destructive">Enter a name, a valid account type, and either four digits or a blank value.</p>}
+        {params?.error === "tracking" && <p role="alert" className="text-sm text-destructive">Enter valid tracking months with the first month before or equal to the last.</p>}
         <Card>
-          <CardHeader>
-            <CardTitle>Create account</CardTitle>
-            <CardDescription>Cards, bank accounts, cash, investments, and Splitwise all enter the system as explicit sources.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form action={createAccountAction} className="grid gap-3 md:grid-cols-2">
-              <Input name="name" placeholder="Account name" />
-              <Select name="type">
-                {["bank_account", "credit_card", "cash", "investment", "splitwise", "wallet", "other"].map((type) => (
-                  <option key={type} value={type}>
-                    {type}
-                  </option>
-                ))}
-              </Select>
-              <Input name="institution" placeholder="Institution" />
-              <Input name="last4" placeholder="Last 4 digits" />
-              <div className="md:col-span-2">
-                <Textarea name="notes" placeholder="Notes" />
-              </div>
-              <Button className="md:col-span-2" type="submit">
-                Save account
-              </Button>
-            </form>
-          </CardContent>
+          <CardHeader><CardTitle>Create account</CardTitle></CardHeader>
+          <CardContent><AccountForm /></CardContent>
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle>Active accounts</CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {accounts.map((account) => (
-              <div className="rounded-3xl border bg-white/80 p-4" key={account.id}>
-                <p className="font-medium">{account.name}</p>
-                <p className="mt-1 text-sm capitalize text-muted-foreground">{account.type.replace("_", " ")}</p>
-                <p className="mt-3 text-sm text-muted-foreground">
-                  {account.institution ?? "No institution"} {account.last4 ? `· ${account.last4}` : ""}
-                </p>
-              </div>
-            ))}
+          <CardHeader><CardTitle>Accounts</CardTitle></CardHeader>
+          <CardContent className="divide-y">
+            {accounts.map((account) => {
+              const lastImport = account.statementImports[0];
+              return (
+                <div className="space-y-2 py-3" key={account.id}>
+                  <details>
+                    <summary className="cursor-pointer rounded-sm font-semibold focus-visible:outline-primary">
+                      {account.name}
+                      <span className="ml-2 text-sm font-normal text-muted-foreground">
+                        {[toTitleCase(account.type), account.institution, account.last4 && "••" + account.last4, !account.active && "Inactive"].filter(Boolean).join(" · ")}
+                      </span>
+                      <span className="ml-3 text-sm font-medium text-primary">Edit</span>
+                    </summary>
+                    <div className="py-4"><AccountForm account={account} /></div>
+                  </details>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                    <span className="text-muted-foreground">{lastImport
+                      ? `Last import · ${lastImport.fileType.toUpperCase()}${lastImport.importedAt ? ` · ${formatDateLabel(lastImport.importedAt)}` : ""}`
+                      : "No confirmed imports yet"}</span>
+                    <Link className="text-primary underline" href={`/accounts/${account.id}/imports`}>Statement mapping</Link>
+                  </div>
+                </div>
+              );
+            })}
+            {accounts.length === 0 && <p className="text-sm text-muted-foreground">No accounts yet.</p>}
           </CardContent>
         </Card>
       </div>

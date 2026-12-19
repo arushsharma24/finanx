@@ -28,6 +28,7 @@ enum TransactionType {
   investment
   transfer
   reimbursement
+  split_settlement
   refund
   adjustment
   unknown
@@ -79,8 +80,12 @@ model Account {
   last4            String?
   active           Boolean          @default(true)
   notes            String?
+  coverageRoles    String?
+  trackedFromMonth String?
+  trackedThroughMonth String?
   transactions     Transaction[]
   statementImports StatementImport[]
+  monthImportReviews MonthImportReview[]
   importTemplates  ImportTemplate[]
   adjustments      MonthlyAdjustment[]
   categorizationRules CategorizationRule[]
@@ -116,9 +121,14 @@ model Transaction {
   accountId             String
   account               Account              @relation(fields: [accountId], references: [id], onDelete: Restrict)
   merchantName          String?
+  displayName           String?
   rawDescription        String
   normalizedDescription String
   type                  TransactionType
+  typeDecision          String?
+  investmentDestination String?
+  isOneOff              Boolean              @default(false)
+  investmentAllocations InvestmentAllocation[]
   categoryId            String?
   category              Category?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   subcategory           String?
@@ -131,6 +141,12 @@ model Transaction {
   sourceFileId          String?
   sourceFile            StatementImport?     @relation(fields: [sourceFileId], references: [id], onDelete: SetNull)
   notes                 String?
+  settledExpenseId      String?
+  settledExpense        Transaction?         @relation("SplitSettlement", fields: [settledExpenseId], references: [id], onDelete: SetNull)
+  splitSettlements      Transaction[]        @relation("SplitSettlement")
+  statementObservations StatementRowObservation[]
+  bankRepayment         RepaymentLink?       @relation("BankRepayment")
+  cardRepayment         RepaymentLink?       @relation("CardRepayment")
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
 
@@ -138,6 +154,7 @@ model Transaction {
   @@index([accountId, date])
   @@index([type, date])
   @@index([categoryId, date])
+  @@index([settledExpenseId])
 }
 
 model CategorizationRule {
@@ -164,6 +181,9 @@ model StatementImport {
   filename                   String
   sourceAccountId            String
   sourceAccount              Account        @relation(fields: [sourceAccountId], references: [id], onDelete: Restrict)
+  batchId                    String?
+  rangeStart                 String?
+  rangeEnd                   String?
   fileType                   ImportFileType
   importStatus               ImportStatus   @default(pending)
   importedAt                 DateTime?
@@ -173,8 +193,11 @@ model StatementImport {
   errorCount                 Int            @default(0)
   rawMetadata                String?
   transactions               Transaction[]
+  observations               StatementRowObservation[]
   createdAt                  DateTime       @default(now())
   updatedAt                  DateTime       @updatedAt
+
+  @@index([batchId])
 }
 
 model SharedAdjustment {
@@ -222,4 +245,82 @@ model ImportTemplate {
   active          Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+}
+
+model MonthImportReview {
+  accountId  String
+  month      String
+  noActivity Boolean  @default(false)
+  reviewedAt DateTime @default(now())
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@id([accountId, month])
+}
+
+model TransactionTypeChange {
+  id         String    @id @default(cuid())
+  month      String
+  changes    String
+  createdAt  DateTime  @default(now())
+  undoneAt   DateTime?
+
+  @@index([month, createdAt])
+}
+
+model RepaymentLink {
+  id       String      @id @default(cuid())
+  bankId   String      @unique
+  cardId   String      @unique
+  bank     Transaction @relation("BankRepayment", fields: [bankId], references: [id], onDelete: Cascade)
+  card     Transaction @relation("CardRepayment", fields: [cardId], references: [id], onDelete: Cascade)
+  batchId  String
+  month    String
+
+  @@index([batchId])
+}
+
+model RepaymentRejection {
+  signature String @id
+}
+
+model ScopedTypeRule {
+  id          String               @id @default(cuid())
+  accountId   String
+  direction   TransactionDirection
+  payee       String
+  type        TransactionType
+  batchId     String
+  createdAt   DateTime             @default(now())
+
+  @@unique([accountId, direction, payee])
+  @@index([batchId])
+}
+
+model StatementRowObservation {
+  statementId           String
+  rowIndex              Int
+  transactionId         String
+  accountId             String
+  normalizedDescription String
+  statement             StatementImport @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  transaction           Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@id([statementId, rowIndex])
+  @@index([accountId])
+  @@index([transactionId])
+}
+
+model InvestmentAllocation {
+  id             String      @id @default(cuid())
+  contributionId String
+  contribution   Transaction @relation(fields: [contributionId], references: [id], onDelete: Cascade)
+  fund           String
+  folio          String?
+  allottedOn     DateTime?
+  amount         Decimal
+  units          Decimal?
+  nav            Decimal?
+  createdAt      DateTime    @default(now())
+
+  @@index([contributionId])
 }

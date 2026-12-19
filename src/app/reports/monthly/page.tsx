@@ -1,7 +1,15 @@
+import Link from "next/link";
+
+import { CategoryExpectations } from "@/components/finance/category-expectations";
+import { SpendingPatterns } from "@/components/finance/spending-patterns";
+import { getSpendingPatterns } from "@/lib/finance/spending-history";
+import { MonthPicker } from "@/components/finance/month-picker";
 import { AppShell } from "@/components/layout/app-shell";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getLargestTransactions, getMonthOptions, getPeriodFinanceSnapshot } from "@/lib/finance/queries";
-import { formatCurrency, formatPercentage } from "@/lib/utils";
+import { getDashboardData, summarizeDashboard } from "@/lib/finance/dashboard";
+import { resolveImportMonth } from "@/lib/finance/import-coverage";
+import { formatCurrency, toTitleCase } from "@/lib/utils";
 
 export default async function MonthlyReportPage({
   searchParams
@@ -9,12 +17,15 @@ export default async function MonthlyReportPage({
   searchParams?: Promise<{ month?: string }>;
 }) {
   const params = (await searchParams) ?? {};
-  const month = params.month ?? "2026-04";
-  const [snapshot, monthOptions, largestTransactions] = await Promise.all([
-    getPeriodFinanceSnapshot(month),
-    getMonthOptions(),
-    getLargestTransactions(month)
+  const { selected: month, current } = resolveImportMonth(params.month);
+  const [{ input, rows }, largestTransactions, monthOptions] = await Promise.all([
+    getDashboardData([month]),
+    getLargestTransactions(month),
+    getMonthOptions({ selected: month, current })
   ]);
+  const snapshot = await getPeriodFinanceSnapshot(month, input);
+  const totals = summarizeDashboard(rows);
+  const patterns = await getSpendingPatterns(rows[0], snapshot.categories.map(({ id }) => id));
 
   return (
     <AppShell pathname="/reports/monthly">
@@ -25,43 +36,36 @@ export default async function MonthlyReportPage({
               <CardTitle>Monthly report</CardTitle>
               <CardDescription>{snapshot.period.label}</CardDescription>
             </div>
-            <form className="flex gap-3" method="get">
-              <select className="rounded-2xl border bg-background px-4 py-2 text-sm" defaultValue={month} name="month">
-                {monthOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <button className="rounded-2xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" type="submit">
-                Load report
-              </button>
-            </form>
+            <MonthPicker month={month} options={monthOptions} />
           </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
-            <div className="rounded-2xl bg-secondary/60 p-4">
-              <p className="text-sm text-muted-foreground">Income</p>
-              <p className="mt-2 text-xl font-semibold">{formatCurrency(snapshot.summary.incomeTotal)}</p>
-            </div>
-            <div className="rounded-2xl bg-secondary/60 p-4">
-              <p className="text-sm text-muted-foreground">Expenses</p>
-              <p className="mt-2 text-xl font-semibold">{formatCurrency(snapshot.summary.expenseTotal)}</p>
-            </div>
-            <div className="rounded-2xl bg-secondary/60 p-4">
-              <p className="text-sm text-muted-foreground">Investments</p>
-              <p className="mt-2 text-xl font-semibold">{formatCurrency(snapshot.summary.investmentTotal)}</p>
-            </div>
-            <div className="rounded-2xl bg-secondary/60 p-4">
-              <p className="text-sm text-muted-foreground">Leftover</p>
-              <p className="mt-2 text-xl font-semibold">{formatCurrency(snapshot.summary.leftover)}</p>
-            </div>
-            <div className="rounded-2xl bg-secondary/60 p-4">
-              <p className="text-sm text-muted-foreground">Savings rate</p>
-              <p className="mt-2 text-xl font-semibold">{formatPercentage(snapshot.summary.savingsRate)}</p>
-            </div>
+          <CardContent className="grid gap-4 md:grid-cols-3 xl:grid-cols-4">
+            {(["earned", "spent", "invested"] as const).map((metric) => (
+              <div className="rounded-2xl bg-secondary/60 p-4" key={metric}>
+                <p className="text-sm text-muted-foreground">{toTitleCase(metric)} <span className="ml-2 text-xs">{totals.states[metric].state}</span></p>
+                <Link className="mt-2 block text-xl font-semibold tabular-nums underline underline-offset-4"
+                  href={{ pathname: "/transactions", query: { month, metric } }}>
+                  {totals[metric] === null ? "—" : formatCurrency(totals[metric])}
+                </Link>
+              </div>
+            ))}
+            {[
+              ["Card spend", snapshot.summary.creditCardSpend],
+              ["Other spend", snapshot.summary.upiBankSpend],
+              ["Source reconciliation", snapshot.summary.sourceReconciliation],
+              ["Net split settlements received", snapshot.summary.splitSettlementTotal],
+              ["Reimbursements", snapshot.summary.reimbursementTotal],
+              ["Investment withdrawals", snapshot.summary.investmentWithdrawals],
+              ["Unallocated for the month", snapshot.summary.leftover]
+            ].filter(([label, value]) => label !== "Source reconciliation" || value !== 0).map(([label, value]) => (
+              <div className="rounded-2xl bg-secondary/60 p-4" key={label}>
+                <p className="text-sm text-muted-foreground">{label}</p>
+                <p className="mt-2 text-xl font-semibold tabular-nums">{formatCurrency(Number(value) || 0)}</p>
+              </div>
+            ))}
           </CardContent>
         </Card>
 
+        <SpendingPatterns patterns={patterns} month={month} hasSpend={totals.spent !== null} editable={false} />
         <div className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
           <Card>
             <CardHeader>
@@ -69,7 +73,7 @@ export default async function MonthlyReportPage({
             </CardHeader>
             <CardContent className="space-y-3">
               {snapshot.insights.map((insight) => (
-                <div className="rounded-2xl border bg-white/80 p-4" key={insight.id}>
+                <div className="rounded-2xl border bg-card/80 p-4" key={insight.id}>
                   <p className="font-medium">{insight.title}</p>
                   <p className="mt-1 text-sm text-muted-foreground">{insight.detail}</p>
                 </div>
@@ -77,33 +81,7 @@ export default async function MonthlyReportPage({
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Category breakdown</CardTitle>
-            </CardHeader>
-            <CardContent className="overflow-hidden">
-              <table className="min-w-full divide-y divide-border text-sm">
-                <thead className="bg-secondary/50">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Category</th>
-                    <th className="px-4 py-3 text-right">Actual</th>
-                    <th className="px-4 py-3 text-right">Expected</th>
-                    <th className="px-4 py-3 text-right">Difference</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border bg-white/70">
-                  {snapshot.expectedVsActual.map((row) => (
-                    <tr key={row.categoryId}>
-                      <td className="px-4 py-3">{row.categoryName}</td>
-                      <td className="px-4 py-3 text-right">{formatCurrency(row.amount)}</td>
-                      <td className="px-4 py-3 text-right">{formatCurrency(row.expectedAmount)}</td>
-                      <td className="px-4 py-3 text-right">{formatCurrency(row.difference)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </CardContent>
-          </Card>
+          <CategoryExpectations rows={snapshot.categorySpend} benchmarks={patterns.categoryBenchmarks} hasSpend={totals.spent !== null} showAll />
         </div>
 
         <Card>
@@ -120,11 +98,11 @@ export default async function MonthlyReportPage({
                   <th className="px-4 py-3 text-right">Amount</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border bg-white/70">
+              <tbody className="divide-y divide-border bg-card/70">
                 {largestTransactions.map((transaction) => (
                   <tr key={transaction.id}>
-                    <td className="px-4 py-3">{new Date(transaction.date).toLocaleDateString("en-IN")}</td>
-                    <td className="px-4 py-3">{transaction.rawDescription}</td>
+                    <td className="px-4 py-3">{new Date(transaction.date).toLocaleDateString("en-IN", { timeZone: "UTC" })}</td>
+                    <td className="px-4 py-3">{transaction.displayName ?? transaction.rawDescription}</td>
                     <td className="px-4 py-3 capitalize">{transaction.type}</td>
                     <td className="px-4 py-3 text-right">{formatCurrency(Number(transaction.amount))}</td>
                   </tr>

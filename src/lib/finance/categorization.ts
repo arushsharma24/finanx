@@ -11,7 +11,7 @@ export function applyCategorizationRules(
     .sort((a, b) => a.priority - b.priority);
 
   for (const rule of sortedRules) {
-    if (rule.accountId && transaction.accountId && rule.accountId !== transaction.accountId) {
+    if (rule.accountId && rule.accountId !== transaction.accountId) {
       continue;
     }
 
@@ -25,9 +25,14 @@ export function applyCategorizationRules(
     if (rule.matchType === MatchType.contains) {
       matched = haystack.includes(rule.matchText.toLowerCase());
     } else if (rule.matchType === MatchType.exact) {
-      matched = haystack === rule.matchText.toLowerCase();
+      matched = transaction.normalizedDescription === rule.matchText.toLowerCase()
+        || transaction.merchantName?.toLowerCase() === rule.matchText.toLowerCase();
     } else if (rule.matchType === MatchType.regex) {
-      matched = new RegExp(rule.matchText, "i").test(haystack);
+      try {
+        matched = new RegExp(rule.matchText, "i").test(haystack);
+      } catch {
+        continue;
+      }
     }
 
     if (matched) {

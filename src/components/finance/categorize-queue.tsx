@@ -1,19 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef } from "react";
 
 import {
   categorizeTransactionAction,
   createRuleFromDecisionAction,
-  recategorizeUncategorizedAction
+  recategorizeUncategorizedAction,
+  skipQueueTransactionAction
 } from "@/app/actions";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatMonthValue } from "@/lib/finance/period";
 import { formatCurrency, formatDateLabel } from "@/lib/utils";
 
 export function CategorizeQueue({
   transaction,
-  categories
+  categories,
+  canSkip
 }: {
   transaction: {
     id: string;
@@ -21,11 +25,16 @@ export function CategorizeQueue({
     amount: number;
     rawDescription: string;
     accountName: string;
-    categoryName: string | null;
+    categoryId: string | null;
+    displayName: string | null;
+    notes: string | null;
   };
   categories: Array<{ id: string; name: string }>;
+  canSkip: boolean;
 }) {
-  const topCategories = useMemo(() => categories.slice(0, 9), [categories]);
+  const detailCategories = useMemo(() => categories.filter(({ name }) => !/^(?:investments?|transfers?)$/i.test(name)), [categories]);
+  const topCategories = detailCategories.slice(0, 9);
+  const suggestedCategory = detailCategories.find(({ id }) => id === transaction.categoryId);
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const acceptSuggestionRef = useRef<HTMLButtonElement | null>(null);
   const skipRef = useRef<HTMLButtonElement | null>(null);
@@ -34,6 +43,9 @@ export function CategorizeQueue({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
+        (event.target instanceof HTMLElement && event.target.closest("a, button, input, textarea, select, [contenteditable]"))) return;
+
       if (event.key >= "1" && event.key <= "9") {
         const index = Number(event.key) - 1;
         buttonRefs.current[index]?.click();
@@ -64,19 +76,30 @@ export function CategorizeQueue({
     <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
       <Card>
         <CardHeader>
-          <CardTitle>{transaction.rawDescription}</CardTitle>
+          <CardTitle>{transaction.displayName ?? transaction.rawDescription}</CardTitle>
           <CardDescription>
             {formatCurrency(transaction.amount)} on {formatDateLabel(transaction.date)} from {transaction.accountName}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {transaction.displayName && <p className="break-words text-sm text-muted-foreground">{transaction.rawDescription}</p>}
+          {transaction.notes && <p className="whitespace-pre-wrap break-words text-sm">{transaction.notes}</p>}
+          <form action={categorizeTransactionAction} className="flex flex-wrap gap-2">
+            <input name="transactionId" type="hidden" value={transaction.id} />
+            <select name="categoryId" aria-label="All categories" className="rounded-xl border px-3" required defaultValue="">
+              <option value="">Choose any category</option>
+              {detailCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </select>
+            <Button type="submit">Apply category</Button>
+            <Link className="self-center text-sm font-medium text-primary underline" href={{ pathname: "/review", query: { transaction: transaction.id, month: transaction.date.toISOString().slice(0, 7) } }}>Change type</Link>
+          </form>
           <div className="grid gap-3 md:grid-cols-2">
             {topCategories.map((category, index) => (
               <form action={categorizeTransactionAction} key={category.id}>
                 <input name="transactionId" type="hidden" value={transaction.id} />
                 <input name="categoryId" type="hidden" value={category.id} />
                 <Button
-                  className="w-full justify-between rounded-3xl bg-white text-foreground shadow-cockpit hover:bg-secondary"
+                  className="w-full justify-between rounded-3xl bg-card text-foreground shadow-cockpit hover:bg-secondary"
                   ref={(element) => {
                     buttonRefs.current[index] = element;
                   }}
@@ -89,10 +112,10 @@ export function CategorizeQueue({
               </form>
             ))}
           </div>
-          {transaction.categoryName ? (
+          {suggestedCategory ? (
             <form action={categorizeTransactionAction}>
               <input name="transactionId" type="hidden" value={transaction.id} />
-              <input name="categoryId" type="hidden" value={categories.find((category) => category.name === transaction.categoryName)?.id ?? ""} />
+              <input name="categoryId" type="hidden" value={suggestedCategory.id} />
               <Button ref={acceptSuggestionRef} type="submit">
                 Accept current category
               </Button>
@@ -104,13 +127,22 @@ export function CategorizeQueue({
       <Card>
         <CardHeader>
           <CardTitle>Queue actions</CardTitle>
-          <CardDescription>Keep v1 fast and accurate with simple shortcuts.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          <form action={skipQueueTransactionAction}>
+            <input name="transactionId" type="hidden" value={transaction.id} />
+            <Button className="w-full" ref={skipRef} type="submit" disabled={!canSkip} variant="secondary">
+              Skip to a random transaction (S)
+            </Button>
+          </form>
+          <Link className={buttonVariants({ variant: "outline", className: "w-full" })}
+            href={{ pathname: "/transactions", query: { month: formatMonthValue(transaction.date), edit: transaction.id, from: "queue" }, hash: "edit-transaction" }}>
+            Edit transaction details
+          </Link>
           <form action={recategorizeUncategorizedAction}>
             <input name="transactionId" type="hidden" value={transaction.id} />
-            <Button className="w-full" ref={skipRef} type="submit" variant="secondary">
-              Re-run suggestions (S)
+            <Button className="w-full" type="submit" variant="secondary">
+              Re-run suggestions
             </Button>
           </form>
           <form action={categorizeTransactionAction}>
@@ -122,16 +154,12 @@ export function CategorizeQueue({
           </form>
           <form action={createRuleFromDecisionAction}>
             <input name="transactionId" type="hidden" value={transaction.id} />
-            <select className="mb-3 w-full rounded-2xl border bg-background px-4 py-2 text-sm" name="strategy" defaultValue="contains">
-              <option value="contains">Contains keyword</option>
-              <option value="exact">Exact description</option>
-              <option value="same-account">Same account + merchant</option>
-            </select>
+            <p className="mb-2 text-sm text-muted-foreground">Matches this description on this account.</p>
             <Button className="w-full" ref={ruleRef} type="submit" variant="outline">
               Create rule from decision (R)
             </Button>
           </form>
-          <p className="text-xs text-muted-foreground">Keyboard: `1-9` choose category, `S` refresh suggestions, `U` mark unknown, `R` create rule.</p>
+          <p className="text-xs text-muted-foreground">Keyboard: `1-9` choose category, `S` skip, `U` mark unknown, `R` create rule.</p>
         </CardContent>
       </Card>
     </div>

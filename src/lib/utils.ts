@@ -1,5 +1,4 @@
 import { type ClassValue, clsx } from "clsx";
-import { format } from "date-fns";
 import { twMerge } from "tailwind-merge";
 
 export function cn(...inputs: ClassValue[]) {
@@ -14,12 +13,17 @@ export function formatCurrency(amount: number) {
   }).format(amount);
 }
 
+export function formatSignedCurrency(amount: number) {
+  return amount > 0 ? `+${formatCurrency(amount)}` : formatCurrency(amount || 0);
+}
+
 export function formatPercentage(value: number) {
   return `${value.toFixed(1)}%`;
 }
 
 export function formatDateLabel(value: Date | string) {
-  return format(typeof value === "string" ? new Date(value) : value, "dd MMM yyyy");
+  return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })
+    .format(typeof value === "string" ? new Date(value) : value);
 }
 
 export function toTitleCase(value: string) {

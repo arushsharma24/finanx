@@ -1,9 +1,17 @@
-import { applyImportMappingAction, confirmImportAction, uploadStatementAction } from "@/app/actions";
+import Link from "next/link";
+
+import { applyImportMappingAction, confirmBatchStatementsAction, confirmImportAction, setStatementRangeAction } from "@/app/actions";
+import { ImportMappingFields } from "@/components/finance/import-mapping-fields";
+import { ImportCoverage } from "@/components/finance/import-coverage";
+import { StatementReceipt } from "@/components/finance/statement-receipt";
+import { StatementUploadForm } from "@/components/finance/statement-upload-form";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { getAccountImportMapping } from "@/lib/finance/account-import-mapping";
+import { resolveImportMonth } from "@/lib/finance/import-coverage";
 import { parseImportMetadata } from "@/lib/finance/import";
 import { getReferenceData } from "@/lib/finance/queries";
 import { prisma } from "@/lib/prisma";
@@ -11,148 +19,219 @@ import { prisma } from "@/lib/prisma";
 export default async function ImportPage({
   searchParams
 }: {
-  searchParams?: Promise<{ importId?: string }>;
+  searchParams?: Promise<{ importId?: string; error?: string; mapping?: string; month?: string; account?: string; batch?: string; receiptPage?: string; receiptView?: string; reconcile?: string; rangeError?: string }>;
 }) {
   const params = (await searchParams) ?? {};
-  const [{ accounts }, importTemplates, recentImports, activeImport] = await Promise.all([
+  const batchId = typeof params.batch === "string" && /^[a-f0-9-]{36}$/i.test(params.batch) ? params.batch : undefined;
+  const receiptRelations = { sourceAccount: true, _count: { select: { transactions: true } } } as const;
+  const [{ accounts }, recentImports, selectedImport, batchImports] = await Promise.all([
     getReferenceData(),
-    prisma.importTemplate.findMany({
-      where: { active: true },
-      orderBy: { createdAt: "desc" },
-      take: 6
-    }),
     prisma.statementImport.findMany({
-      include: { sourceAccount: true },
+      select: {
+        id: true, filename: true, batchId: true, importStatus: true, parsedTransactionCount: true,
+        sourceAccount: { select: { name: true } }
+      },
       orderBy: { createdAt: "desc" },
       take: 8
     }),
     params.importId
       ? prisma.statementImport.findUnique({
           where: { id: params.importId },
-          include: { sourceAccount: true }
+          include: receiptRelations
         })
-      : Promise.resolve(null)
+      : Promise.resolve(null),
+    batchId ? prisma.statementImport.findMany({
+      where: { batchId },
+      select: {
+        id: true, filename: true, importStatus: true, errorCount: true, parsedTransactionCount: true, duplicateCount: true, rawMetadata: true,
+        sourceAccount: { select: { name: true } }, _count: { select: { transactions: true } }
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }]
+    }) : Promise.resolve([])
   ]);
+  const defaultBatchStatement = batchImports.find((statement) => statement.importStatus !== "imported") ?? batchImports[0];
+  const activeImport = selectedImport ?? (defaultBatchStatement
+    ? await prisma.statementImport.findUnique({ where: { id: defaultBatchStatement.id }, include: receiptRelations })
+    : null);
+  const ambiguousImports = new Set(batchImports.filter((statement) =>
+    parseImportMetadata(statement.rawMetadata)?.reconciliation?.rows.some(({ status }) => status === "ambiguous")
+  ).map(({ id }) => id));
+  const ready = batchImports.filter((statement) => statement.importStatus === "parsed" && statement.errorCount === 0
+    && statement.parsedTransactionCount > 0 && !ambiguousImports.has(statement.id));
+  const batchCount = batchImports.reduce((total, statement) => {
+    if (statement.importStatus === "imported") {
+      total.added += statement._count.transactions;
+      total.duplicates += Math.max(0, statement.parsedTransactionCount - statement._count.transactions);
+      total.unreadable += statement.errorCount;
+    }
+    return total;
+  }, { added: 0, duplicates: 0, unreadable: 0 });
+  const hasConfirmed = batchImports.some((statement) => statement.importStatus === "imported");
 
+  const month = resolveImportMonth(params.month).selected;
   const metadata = parseImportMetadata(activeImport?.rawMetadata ?? null);
+
+  const existingMatches = metadata?.previewRows?.filter((row) => row.duplicate).length ?? 0;
+  const ambiguous = metadata?.reconciliation?.rows.flatMap((row, index) => row.status === "ambiguous" ? [{ ...row, index }] : []) ?? [];
+  const savedMapping = activeImport && metadata && activeImport.fileType !== "pdf" && !metadata.appliedMapping
+    ? await getAccountImportMapping(activeImport.sourceAccountId, activeImport.fileType, metadata.headers)
+    : undefined;
+
+  const receipt = activeImport && metadata && (
+    <StatementReceipt statement={activeImport} ledgerCount={activeImport._count.transactions}
+      metadata={metadata} month={month} batch={batchId ?? activeImport.batchId ?? undefined}
+      page={params.receiptPage} view={params.receiptView} />
+  );
+
+  const rangeEditor = activeImport && metadata?.previewRows?.length ? (
+    <form action={setStatementRangeAction} className="flex flex-wrap items-end gap-3 rounded-md border p-4">
+      <input name="importId" type="hidden" value={activeImport.id} />
+      <input name="coverageMonth" type="hidden" value={month} />
+      <input name="batchId" type="hidden" value={batchId ?? activeImport.batchId ?? ""} />
+      <label className="text-sm">Statement start<Input name="rangeStart" type="date" required defaultValue={activeImport.rangeStart ?? ""} /></label>
+      <label className="text-sm">Statement end<Input name="rangeEnd" type="date" required defaultValue={activeImport.rangeEnd ?? ""} /></label>
+      <Button type="submit" variant="outline">Reconcile statement range</Button>
+      <p className="basis-full text-sm text-muted-foreground">Use the dates printed on your statement to audit overlaps and review coverage.</p>
+      {params.rangeError && <p role="alert" className="basis-full text-sm text-destructive">The range must include every parsed transaction date. Check the dates or mapping.</p>}
+    </form>
+  ) : null;
 
   return (
     <AppShell pathname="/import">
       <div className="space-y-6">
+        <ImportCoverage requestedMonth={params.month} />
         <Card>
           <CardHeader>
             <CardTitle>Statement upload</CardTitle>
-            <CardDescription>Upload CSV or XLSX, map columns, preview the normalization, then import into the same transaction model used everywhere else.</CardDescription>
+            <CardDescription>Upload CSV, Excel, or a supported HDFC or ICICI credit-card PDF.</CardDescription>
           </CardHeader>
           <CardContent>
-            <form action={uploadStatementAction} className="grid gap-3 md:grid-cols-[1fr_1fr_auto]">
-              <Select name="sourceAccountId">
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </Select>
-              <Input accept=".csv,.xlsx,.xls" name="file" type="file" />
-              <Button type="submit">Upload and inspect</Button>
-            </form>
+            {params.error && <p className="mb-3 text-sm text-destructive">
+              {params.error === "pdf-account" ? "Choose a credit-card account for a PDF statement." : "Select an active account and a supported statement file."}
+            </p>}
+            {accounts.length === 0
+              ? <Link className="text-sm underline" href="/accounts">Add your first account</Link>
+              : <StatementUploadForm accounts={accounts.map(({ id, name, type, last4 }) => ({ id, name, type, last4 }))} month={month} initialAccountId={accounts.some(({ id }) => id === params.account) ? params.account : undefined} />}
           </CardContent>
         </Card>
 
-        <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
-          <Card>
+        {batchImports.length > 0 && (
+          <Card id="batch-review" className="scroll-mt-4">
+            <CardHeader>
+              <CardTitle>Review batch</CardTitle>
+              <CardDescription>Review each file’s account and preview. Confirmation skips duplicate rows, including overlaps between files in this batch.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {hasConfirmed && (
+                <p role="status" className="rounded-md border p-3 text-sm font-medium">
+                  {batchCount.added} rows added · {batchCount.duplicates} duplicates skipped · {batchCount.unreadable} unreadable rows skipped
+                </p>
+              )}
+              <ul className="divide-y">
+                {batchImports.map((statement) => {
+                  const status = statement.importStatus === "imported"
+                    ? `${statement._count.transactions} added · ${Math.max(0, statement.parsedTransactionCount - statement._count.transactions)} duplicates skipped · ${statement.errorCount} unreadable rows`
+                    : statement.importStatus === "failed" ? "Could not read file"
+                    : statement.importStatus === "pending" || statement.parsedTransactionCount === 0 ? "Needs mapping review"
+                    : ambiguousImports.has(statement.id) ? "Possible ledger matches need review"
+                    : statement.errorCount > 0 ? `${statement.errorCount} rows need review`
+                    : `${statement.parsedTransactionCount} parsed · ${statement.duplicateCount} match existing rows`;
+                  return (
+                    <li key={statement.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                      <div className="min-w-0">
+                        <Link className="break-all font-medium text-primary underline-offset-4 hover:underline"
+                          href={{ pathname: "/import", query: { batch: batchId, importId: statement.id, month }, hash: "import-workspace" }}>
+                          {statement.filename}
+                        </Link>
+                        <p className="text-muted-foreground">{statement.sourceAccount.name} · {status}</p>
+                      </div>
+                      {statement.id === activeImport?.id && <span className="text-muted-foreground">Selected</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+              {ready.length > 0 && (
+                <form action={confirmBatchStatementsAction}>
+                  <input name="batchId" type="hidden" value={batchId} />
+                  <input name="coverageMonth" type="hidden" value={month} />
+                  <Button type="submit">Confirm {ready.length} ready {ready.length === 1 ? "statement" : "statements"}</Button>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
+          <Card id="import-workspace" className="scroll-mt-4">
             <CardHeader>
               <CardTitle>Import workspace</CardTitle>
-              <CardDescription>Starter templates are available, but every upload still goes through preview before it becomes real data.</CardDescription>
+              <CardDescription>Check transaction dates, directions, and types before confirming.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               {activeImport && metadata ? (
                 <>
-                  <div className="rounded-2xl border bg-white/80 p-4 text-sm">
+                  <div className="rounded-2xl border bg-card/80 p-4 text-sm">
                     <p className="font-medium">{activeImport.filename}</p>
                     <p className="mt-1 text-muted-foreground">
                       Source account: {activeImport.sourceAccount.name} · Rows detected: {activeImport.rowCount}
                     </p>
                   </div>
 
-                  {!metadata.previewRows ? (
+                  {metadata.error ? (
+                    <>
+                      <p className="text-sm text-destructive">{metadata.error}</p>
+                      {metadata.sourceSkipped ? receipt : null}
+                    </>
+                  ) : activeImport.importStatus === "imported" ? (
+                    <>{receipt}{rangeEditor}</>
+                  ) : !metadata.previewRows || params.mapping === "1" ? (
                     <form action={applyImportMappingAction} className="grid gap-3 md:grid-cols-2">
                       <input name="importId" type="hidden" value={activeImport.id} />
-                      {["date", "description", "debit", "credit", "amount", "direction"].map((field) => (
-                        <label className="space-y-2" key={field}>
-                          <span className="text-sm font-medium capitalize">{field}</span>
-                          <Select
-                            defaultValue={(metadata.detectedMapping?.[field as keyof typeof metadata.detectedMapping] as string | undefined) ?? ""}
-                            name={field}
-                          >
-                            <option value="">Not mapped</option>
-                            {metadata.headers.map((header) => (
-                              <option key={header} value={header}>
-                                {header}
-                              </option>
-                            ))}
-                          </Select>
-                        </label>
-                      ))}
-                      <div className="md:col-span-2">
-                        <Input name="saveTemplateName" placeholder="Optional: save this mapping as a new template" />
-                      </div>
+                      <input name="coverageMonth" type="hidden" value={month} />
+                      <input name="batchId" type="hidden" value={batchId ?? activeImport.batchId ?? ""} />
+                      <ImportMappingFields headers={metadata.headers}
+                        mapping={metadata.appliedMapping ?? savedMapping ?? metadata.detectedMapping}
+                        spreadsheet={activeImport.fileType !== "pdf"} investment={activeImport.sourceAccount.type === "investment"} />
+                      {activeImport.fileType !== "pdf" && (
+                        <Link className="text-sm text-primary underline md:col-span-2"
+                          href={{ pathname: `/accounts/${activeImport.sourceAccountId}/imports`, query: { sample: activeImport.id } }}>
+                          Manage this account’s saved mapping
+                        </Link>
+                      )}
                       <Button className="md:col-span-2" type="submit">
                         Build preview
                       </Button>
                     </form>
                   ) : (
                     <div className="space-y-4">
-                      <div className="grid gap-4 md:grid-cols-3">
-                        <div className="rounded-2xl bg-secondary/60 p-4">
-                          <p className="text-sm text-muted-foreground">Parsed rows</p>
-                          <p className="mt-2 text-2xl font-semibold">{metadata.previewRows.length}</p>
-                        </div>
-                        <div className="rounded-2xl bg-secondary/60 p-4">
-                          <p className="text-sm text-muted-foreground">Duplicates</p>
-                          <p className="mt-2 text-2xl font-semibold">{metadata.previewRows.filter((row) => row.duplicate).length}</p>
-                        </div>
-                        <div className="rounded-2xl bg-secondary/60 p-4">
-                          <p className="text-sm text-muted-foreground">Auto-categorized</p>
-                          <p className="mt-2 text-2xl font-semibold">{metadata.previewRows.filter((row) => row.categoryId).length}</p>
-                        </div>
-                      </div>
+                      {receipt}
+                      {rangeEditor}
+                      {activeImport.fileType !== "pdf" && (
+                        <Link href={{ pathname: "/import", query: { importId: activeImport.id, mapping: "1", month, batch: batchId ?? activeImport.batchId ?? undefined }, hash: "import-workspace" }} className="inline-block text-sm text-primary underline">Change column mapping</Link>
+                      )}
 
-                      <div className="overflow-hidden rounded-3xl border">
-                        <table className="min-w-full divide-y divide-border text-sm">
-                          <thead className="bg-secondary/50">
-                            <tr>
-                              <th className="px-4 py-3 text-left">Date</th>
-                              <th className="px-4 py-3 text-left">Description</th>
-                              <th className="px-4 py-3 text-left">Type</th>
-                              <th className="px-4 py-3 text-left">Confidence</th>
-                              <th className="px-4 py-3 text-right">Amount</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-border bg-white/70">
-                            {metadata.previewRows.slice(0, 25).map((row, index) => (
-                              <tr key={`${row.normalizedDescription}-${index}`}>
-                                <td className="px-4 py-3">{new Date(row.date).toLocaleDateString("en-IN")}</td>
-                                <td className="px-4 py-3">
-                                  <div>{row.rawDescription}</div>
-                                  {row.duplicate ? <p className="text-xs text-destructive">Potential duplicate</p> : null}
-                                </td>
-                                <td className="px-4 py-3 capitalize">{row.type}</td>
-                                <td className="px-4 py-3">{row.confidence}</td>
-                                <td className="px-4 py-3 text-right">{row.amount.toFixed(2)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-
-                      <form action={confirmImportAction} className="flex flex-wrap items-center gap-3">
+                      <form action={confirmImportAction} className="space-y-3 rounded-md border p-4">
                         <input name="importId" type="hidden" value={activeImport.id} />
-                        <label className="flex items-center gap-2 rounded-2xl border bg-background px-4 py-2 text-sm">
-                          <input name="includeDuplicates" type="checkbox" />
-                          Import duplicates too
-                        </label>
-                        <Button type="submit">Confirm import</Button>
+                        <input name="coverageMonth" type="hidden" value={month} />
+                        <input name="batchId" type="hidden" value={batchId ?? activeImport.batchId ?? ""} />
+                        {params.reconcile && <p role="status" className="text-sm">The statement needs another review before it can be confirmed.</p>}
+                        {ambiguous.map(({ index, candidates }) => <label key={index} className="block space-y-1 text-sm">
+                          <span>{metadata.previewRows?.[index]?.rawDescription} · choose a ledger match or confirm a separate transaction</span>
+                          <Select name={`match-${index}`} defaultValue="" required>
+                            <option value="">Choose an outcome</option>
+                            {candidates?.map((id) => <option key={id} value={id}>{metadata.reconciliation?.labels[id]} · {id.slice(-6)}</option>)}
+                            <option value="new">Add as a separate transaction</option>
+                          </Select>
+                        </label>)}
+                        {existingMatches > 0 && !activeImport.rangeStart && (
+                          <label className="flex items-center gap-2 text-sm">
+                            <input name="includeDuplicates" type="checkbox" />
+                            Import matching rows anyway
+                          </label>
+                        )}
+                        <Button type="submit" disabled={metadata.previewRows.length === 0}>
+                          {existingMatches > 0 && existingMatches === metadata.previewRows.length ? "Confirm statement review" : "Confirm import"}
+                        </Button>
                       </form>
                     </div>
                   )}
@@ -166,30 +245,16 @@ export default async function ImportPage({
           <div className="space-y-6">
             <Card>
               <CardHeader>
-                <CardTitle>Starter templates</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {importTemplates.map((template) => (
-                  <div className="rounded-2xl border bg-white/80 p-4 text-sm" key={template.id}>
-                    <p className="font-medium">{template.name}</p>
-                    <p className="mt-1 text-muted-foreground">{template.sourceAccountId ? "Account-specific" : "Generic"} mapping template</p>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
                 <CardTitle>Recent imports</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
                 {recentImports.map((importRecord) => (
-                  <a className="block rounded-2xl border bg-white/80 p-4 text-sm" href={`/import?importId=${importRecord.id}`} key={importRecord.id}>
+                  <Link className="block rounded-2xl border bg-card/80 p-4 text-sm" href={{ pathname: "/import", query: { importId: importRecord.id, month, batch: importRecord.batchId ?? undefined }, hash: "import-workspace" }} key={importRecord.id}>
                     <p className="font-medium">{importRecord.filename}</p>
                     <p className="mt-1 text-muted-foreground">
                       {importRecord.sourceAccount.name} · {importRecord.importStatus} · {importRecord.parsedTransactionCount} parsed
                     </p>
-                  </a>
+                  </Link>
                 ))}
               </CardContent>
             </Card>

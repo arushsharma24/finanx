@@ -8,7 +8,7 @@ import {
 } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 
-import { buildTransactionFingerprint, computeCategorySpend, computeMonthlySummary, detectDuplicate } from "@/lib/finance";
+import { buildTransactionFingerprint, computeCategorySpend, computeMonthlySummary, detectDuplicate, type TransactionWithRelations } from "@/lib/finance";
 
 const period = {
   startDate: new Date("2026-04-01T00:00:00.000Z"),
@@ -36,11 +36,15 @@ describe("finance reporting", () => {
               institution: null,
               last4: null,
               active: true,
+              coverageRoles: null,
+              trackedFromMonth: null,
+              trackedThroughMonth: null,
               notes: null,
               createdAt: new Date(),
               updatedAt: new Date()
             },
             merchantName: "ZOMATO",
+            displayName: null,
             rawDescription: "ZOMATO ORDER",
             normalizedDescription: "zomato order",
             type: TransactionType.expense,
@@ -64,6 +68,7 @@ describe("finance reporting", () => {
             excludeFromSpending: false,
             excludeReason: null,
             sourceFileId: null,
+            settledExpenseId: null,
             notes: null,
             createdAt: new Date(),
             updatedAt: new Date()
@@ -81,11 +86,15 @@ describe("finance reporting", () => {
               institution: null,
               last4: null,
               active: true,
+              coverageRoles: null,
+              trackedFromMonth: null,
+              trackedThroughMonth: null,
               notes: null,
               createdAt: new Date(),
               updatedAt: new Date()
             },
             merchantName: "HDFC",
+            displayName: null,
             rawDescription: "CREDIT CARD PAYMENT",
             normalizedDescription: "credit card payment",
             type: TransactionType.transfer,
@@ -99,6 +108,7 @@ describe("finance reporting", () => {
             excludeFromSpending: false,
             excludeReason: null,
             sourceFileId: null,
+            settledExpenseId: null,
             notes: null,
             createdAt: new Date(),
             updatedAt: new Date()
@@ -174,6 +184,35 @@ describe("finance reporting", () => {
     expect(summary.sharedAdjustmentTotal).toBe(-2000);
   });
 
+  it("allocates a linked split settlement to its original card and category", () => {
+    const settlement = {
+      date: new Date("2026-04-05"),
+      type: TransactionType.split_settlement,
+      amount: dec(500),
+      direction: TransactionDirection.inflow,
+      account: { type: AccountType.bank_account },
+      settledExpense: {
+        type: TransactionType.expense,
+        categoryId: "dining",
+        isShared: false,
+        personalShareAmount: null,
+        excludeFromSpending: false,
+        account: { type: AccountType.credit_card }
+      }
+    } as TransactionWithRelations;
+    const input = { transactions: [settlement], sharedAdjustments: [], monthlyAdjustments: [] };
+    const summary = computeMonthlySummary(input, period);
+    expect(summary.incomeTotal).toBe(0);
+    expect(summary.expenseTotal).toBe(-500);
+    expect(summary.creditCardSpend).toBe(-500);
+    expect(summary.upiBankSpend).toBe(0);
+    expect(computeCategorySpend(input, [{ id: "dining", name: "Dining", expectedMonthlyAmount: 0 }])[0].amount).toBe(-500);
+
+    settlement.settledExpense!.isShared = true;
+    settlement.settledExpense!.personalShareAmount = dec(250);
+    expect(computeMonthlySummary(input, period).expenseTotal).toBe(0);
+  });
+
   it("combines category adjustments with transaction-level spending", () => {
     const rows = computeCategorySpend(
       {
@@ -191,11 +230,15 @@ describe("finance reporting", () => {
               institution: null,
               last4: null,
               active: true,
+              coverageRoles: null,
+              trackedFromMonth: null,
+              trackedThroughMonth: null,
               notes: null,
               createdAt: new Date(),
               updatedAt: new Date()
             },
             merchantName: "Blinkit",
+            displayName: null,
             rawDescription: "BLINKIT",
             normalizedDescription: "blinkit",
             type: TransactionType.expense,
@@ -219,6 +262,7 @@ describe("finance reporting", () => {
             excludeFromSpending: false,
             excludeReason: null,
             sourceFileId: null,
+            settledExpenseId: null,
             notes: null,
             createdAt: new Date(),
             updatedAt: new Date()

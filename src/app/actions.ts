@@ -1,24 +1,37 @@
 "use server";
 
 import {
+  AccountType,
   ConfidenceLevel,
+  Prisma,
   ImportStatus,
   MatchType,
   TransactionDirection,
   TransactionType
 } from "@prisma/client";
+import type { Route } from "next";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import {
-  buildImportPreview,
+  inspectImportRows,
   detectColumnMapping,
   parseImportMetadata,
   parseWorkbookFile,
-  serializeImportMetadata
+  readImportMapping,
+  serializeImportMetadata,
+  type ImportMetadata,
+  type ImportColumnMapping
 } from "@/lib/finance/import";
-import { applyCategorizationRules, normalizeCandidateTransaction } from "@/lib/finance";
+import { applyCategorizationRules, createMonthPeriod, normalizeCandidateTransaction } from "@/lib/finance";
+import { headlineMetrics, validTypeForDirection } from "@/lib/finance/contributions";
+import { categorizationQueueWhere } from "@/lib/finance/categorization-queue";
+import { reconcileStatement, statementRange } from "@/lib/finance/reconciliation";
+import { findScopedTypeRule } from "@/lib/finance/scoped-type-rules";
+import { resolveImportMonth } from "@/lib/finance/import-coverage";
 import { prisma } from "@/lib/prisma";
+import { accountsWithSavedImportLayout, getAccountImportMapping } from "@/lib/finance/account-import-mapping";
+import { maskedStatementEndings, maxStatementBytes, statementFileType, suggestStatementAccount } from "@/lib/finance/statement-account-match";
 
 function formString(formData: FormData, key: string) {
   const value = formData.get(key);
@@ -34,8 +47,15 @@ function formBoolean(formData: FormData, key: string) {
   return formData.get(key) === "on";
 }
 
+function importWorkspacePath(importId: string, formData: FormData) {
+  const params = new URLSearchParams({ importId, month: resolveImportMonth(formString(formData, "coverageMonth")).selected });
+  const batchId = formString(formData, "batchId");
+  if (batchId) params.set("batch", batchId);
+  return ("/import?" + params.toString() + "#import-workspace") as Route;
+}
+
 function revalidateCorePages() {
-  ["/dashboard", "/transactions", "/import", "/categorize", "/rules", "/accounts", "/categories", "/reports/monthly"].forEach(
+  ["/dashboard", "/review", "/transactions", "/import", "/categorize", "/rules", "/accounts", "/categories", "/reports/monthly"].forEach(
     (path) => revalidatePath(path)
   );
 }
@@ -54,6 +74,11 @@ export async function createTransactionAction(formData: FormData) {
     rawDescription
   });
 
+  const selectedType = formString(formData, "type");
+  if (selectedType && !validTypeForDirection(selectedType, normalized.direction)) {
+    throw new Error("The transaction type conflicts with its direction.");
+  }
+
   await prisma.transaction.create({
     data: {
       date,
@@ -63,11 +88,12 @@ export async function createTransactionAction(formData: FormData) {
       merchantName: normalized.merchantName,
       rawDescription,
       normalizedDescription: normalized.normalizedDescription,
-      type: (formString(formData, "type") || normalized.type) as TransactionType,
+      type: (selectedType || normalized.type) as TransactionType,
+      typeDecision: selectedType ? "manual" : null,
       categoryId: formString(formData, "categoryId") || null,
       confidence: ConfidenceLevel.manual,
       isShared: formBoolean(formData, "isShared"),
-      personalShareAmount: formBoolean(formData, "isShared") ? formNumber(formData, "personalShareAmount") || null : null,
+      personalShareAmount: formBoolean(formData, "isShared") ? (formString(formData, "personalShareAmount") ? formNumber(formData, "personalShareAmount") : null) : null,
       excludeFromSpending: formBoolean(formData, "excludeFromSpending"),
       excludeReason: formString(formData, "excludeReason") || null,
       notes: formString(formData, "notes") || null
@@ -80,18 +106,33 @@ export async function createTransactionAction(formData: FormData) {
 
 export async function updateTransactionAction(formData: FormData) {
   const id = formString(formData, "id");
-  const month = formString(formData, "month");
-  const rawDescription = formString(formData, "rawDescription");
+  const returnQuery = new URLSearchParams(formString(formData, "returnQuery"));
+  returnQuery.delete("edit");
   const direction = formString(formData, "direction") as TransactionDirection;
-  const date = new Date(formString(formData, "date"));
+  const dateValue = formString(formData, "date");
+  const stored = await prisma.transaction.findUnique({
+    where: { id },
+    select: { date: true, sourceFileId: true, rawDescription: true, direction: true, type: true, categoryId: true, amount: true, accountId: true, bankRepayment: true, cardRepayment: true }
+  });
+  if (!stored) redirect("/transactions");
+  const date = stored.date.toISOString().slice(0, 10) === dateValue ? stored.date : new Date(dateValue);
   const amount = formNumber(formData, "amount");
 
-  const normalized = normalizeCandidateTransaction({
-    date,
-    amount,
-    direction,
-    rawDescription
-  });
+  const rawDescription = stored.sourceFileId ? stored.rawDescription : formString(formData, "rawDescription") || stored.rawDescription;
+  const normalized = rawDescription === stored.rawDescription ? undefined : normalizeCandidateTransaction({ date, amount, direction, rawDescription });
+  const type = formString(formData, "type") as TransactionType;
+  if ((type !== stored.type || direction !== stored.direction) && !validTypeForDirection(type, direction)) {
+    throw new Error("The transaction type conflicts with its direction.");
+  }
+  if ((stored.bankRepayment || stored.cardRepayment) && (type !== stored.type || direction !== stored.direction ||
+    amount !== Number(stored.amount) || date.getTime() !== stored.date.getTime() || formString(formData, "accountId") !== stored.accountId)) {
+    redirect(`/review?month=${stored.date.toISOString().slice(0, 7)}&transaction=${id}`);
+  }
+  const categoryId = formString(formData, "categoryId") || null;
+  const selectedExpense = formString(formData, "settledExpenseId");
+  const settledExpense = type === TransactionType.split_settlement && selectedExpense && selectedExpense !== id
+    ? await prisma.transaction.findFirst({ where: { id: selectedExpense, type: TransactionType.expense }, select: { id: true } })
+    : null;
 
   await prisma.transaction.update({
     where: { id },
@@ -100,22 +141,27 @@ export async function updateTransactionAction(formData: FormData) {
       amount,
       direction,
       accountId: formString(formData, "accountId"),
-      rawDescription,
-      normalizedDescription: normalized.normalizedDescription,
-      merchantName: normalized.merchantName,
-      type: formString(formData, "type") as TransactionType,
-      categoryId: formString(formData, "categoryId") || null,
+      displayName: formData.has("displayName") ? formString(formData, "displayName") || null : undefined,
+      rawDescription: normalized?.rawDescription,
+      normalizedDescription: normalized?.normalizedDescription,
+      merchantName: normalized?.merchantName,
+      type,
+      typeDecision: type !== stored.type || direction !== stored.direction ? "manual" : undefined,
+      investmentDestination: type !== stored.type && type !== "investment" ? null : undefined,
+      settledExpenseId: settledExpense?.id ?? null,
+      categoryId,
       isShared: formBoolean(formData, "isShared"),
-      personalShareAmount: formBoolean(formData, "isShared") ? formNumber(formData, "personalShareAmount") || null : null,
+      personalShareAmount: formBoolean(formData, "isShared") ? (formString(formData, "personalShareAmount") ? formNumber(formData, "personalShareAmount") : null) : null,
       excludeFromSpending: formBoolean(formData, "excludeFromSpending"),
       excludeReason: formString(formData, "excludeReason") || null,
       notes: formString(formData, "notes") || null,
-      confidence: ConfidenceLevel.manual
+      confidence: categoryId !== stored.categoryId ? ConfidenceLevel.manual : undefined
     }
   });
 
   revalidateCorePages();
-  redirect(`/transactions?month=${month || ""}`);
+  if (formString(formData, "returnTo") === "queue") redirect(queuePath(id));
+  redirect(("/transactions?" + returnQuery.toString()) as Route);
 }
 
 export async function bulkUpdateTransactionsAction(formData: FormData) {
@@ -129,7 +175,8 @@ export async function bulkUpdateTransactionsAction(formData: FormData) {
   }
 
   const action = formString(formData, "bulkAction");
-  const month = formString(formData, "month");
+  const returnQuery = new URLSearchParams(formString(formData, "returnQuery"));
+  returnQuery.delete("edit");
 
   const data: Record<string, unknown> = {};
 
@@ -139,8 +186,22 @@ export async function bulkUpdateTransactionsAction(formData: FormData) {
   }
 
   if (action === "setType") {
-    data.type = formString(formData, "bulkType") as TransactionType;
-    data.confidence = ConfidenceLevel.manual;
+    const type = formString(formData, "bulkType");
+    await prisma.$transaction(async (db) => {
+      const rows = await db.transaction.findMany({ where: { id: { in: ids } }, select: { direction: true, type: true } });
+      if (rows.some((row) => row.type !== type && !validTypeForDirection(type, row.direction))) {
+        throw new Error("The selected type conflicts with the direction of one or more transactions.");
+      }
+      await db.transaction.updateMany({
+        where: { id: { in: ids }, type: { not: type as TransactionType }, bankRepayment: null, cardRepayment: null },
+        data: {
+          type: type as TransactionType,
+          typeDecision: "manual",
+          investmentDestination: type !== "investment" ? null : undefined,
+          settledExpenseId: type !== "split_settlement" ? null : undefined
+        }
+      });
+    });
   }
 
   if (action === "markShared") {
@@ -152,20 +213,18 @@ export async function bulkUpdateTransactionsAction(formData: FormData) {
     data.excludeReason = "Bulk excluded";
   }
 
-  await prisma.transaction.updateMany({
+  if (Object.keys(data).length) await prisma.transaction.updateMany({
     where: { id: { in: ids } },
     data
   });
 
   revalidateCorePages();
-  redirect(`/transactions?month=${month || ""}`);
+  redirect((`/transactions?${returnQuery}`) as Route);
 }
 
 export async function createSharedAdjustmentAction(formData: FormData) {
   const month = formString(formData, "month");
-  const [year, monthIndex] = month.split("-").map(Number);
-  const start = new Date(Date.UTC(year, monthIndex - 1, 1));
-  const end = new Date(Date.UTC(year, monthIndex, 0, 23, 59, 59, 999));
+  const { startDate: start, endDate: end } = createMonthPeriod(month);
 
   await prisma.sharedAdjustment.create({
     data: {
@@ -183,17 +242,46 @@ export async function createSharedAdjustmentAction(formData: FormData) {
   redirect(`/transactions?month=${month}`);
 }
 
-export async function createAccountAction(formData: FormData) {
-  await prisma.account.create({
-    data: {
-      name: formString(formData, "name"),
-      type: formString(formData, "type") as never,
-      institution: formString(formData, "institution") || null,
-      last4: formString(formData, "last4") || null,
-      notes: formString(formData, "notes") || null
-    }
-  });
+function readAccountMetadata(formData: FormData) {
+  const name = formString(formData, "name");
+  const type = formString(formData, "type") as AccountType;
+  const last4 = formString(formData, "last4");
+  if (!name || !Object.values(AccountType).includes(type) || (last4 && !/^\d{4}$/.test(last4))) {
+    redirect("/accounts?error=metadata");
+  }
+  const trackedFromMonth = formString(formData, "trackedFromMonth") || null;
+  const trackedThroughMonth = formString(formData, "trackedThroughMonth") || null;
+  const validMonth = /^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/;
+  if ([trackedFromMonth, trackedThroughMonth].some((month) => month && !validMonth.test(month))
+    || (trackedFromMonth && trackedThroughMonth && trackedFromMonth > trackedThroughMonth)) {
+    redirect("/accounts?error=tracking");
+  }
+  const roles = formData.getAll("coverageRole");
+  return {
+    name,
+    type,
+    trackedFromMonth,
+    trackedThroughMonth,
+    coverageRoles: formString(formData, "coverageMode") === "custom"
+      ? headlineMetrics.filter((metric) => roles.includes(metric)).join(",")
+      : null,
+    institution: formString(formData, "institution") || null,
+    last4: last4 || null,
+    notes: formString(formData, "notes") || null
+  };
+}
 
+export async function createAccountAction(formData: FormData) {
+  await prisma.account.create({ data: readAccountMetadata(formData) });
+  revalidateCorePages();
+  redirect("/accounts");
+}
+
+export async function updateAccountAction(formData: FormData) {
+  await prisma.account.updateMany({
+    where: { id: formString(formData, "id") },
+    data: readAccountMetadata(formData)
+  });
   revalidateCorePages();
   redirect("/accounts");
 }
@@ -245,157 +333,299 @@ export async function deleteRuleAction(formData: FormData) {
   redirect("/rules");
 }
 
-export async function uploadStatementAction(formData: FormData) {
-  const file = formData.get("file");
-  if (!(file instanceof File) || !file.size) {
-    redirect("/import");
+async function readStatement(file: File, fileType: NonNullable<ReturnType<typeof statementFileType>>) {
+  let metadata: ImportMetadata = { headers: [], rows: [] };
+  let endings: string[] = [];
+  try {
+    if (fileType === "pdf") {
+      const { readCreditCardPdf } = await import("@/lib/finance/credit-card-pdf");
+      const parsed = await readCreditCardPdf(await file.arrayBuffer());
+      if (parsed) {
+        metadata = { headers: ["Date", "Description", "Amount", "Direction"], rows: parsed.rows, sourceSkipped: parsed.skipped, sourceIssues: parsed.issues };
+        endings = parsed.endings;
+        if (!parsed.rows.length) metadata.error = "No readable transactions were extracted from this PDF. Try a CSV or Excel export.";
+      } else {
+        metadata.error = "Use an unlocked HDFC or ICICI credit-card statement PDF, or upload a CSV or Excel export.";
+      }
+    } else {
+      metadata = await parseWorkbookFile(file);
+      if (fileType === "csv") {
+        // Card numbers are printed in the statement headings, before the transaction data.
+        endings = maskedStatementEndings((await file.slice(0, 16384).text()).split(/\r?\n/)
+          .filter((line) => !/^\s*["']?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/.test(line)).join("\n"));
+      }
+      if (!metadata.rows.length) metadata.error = "No transaction rows found.";
+    }
+    metadata.detectedMapping = detectColumnMapping(metadata.headers);
+  } catch (error) {
+    metadata.error = error instanceof Error && error.name === "PasswordException"
+      ? "Use an unlocked copy of the PDF."
+      : "Could not read this statement file.";
   }
+  return { metadata, endings };
+}
+
+function validStatementFile(file: FormDataEntryValue | null): file is File {
+  return file instanceof File && file.size > 0 && file.size <= maxStatementBytes;
+}
+
+export async function suggestStatementAccountAction(formData: FormData) {
+  const file = formData.get("file");
+  if (!validStatementFile(file)) return;
+  const fileType = statementFileType(file.name);
+  if (!fileType) return;
+  const [accounts, { metadata, endings }] = await Promise.all([
+    prisma.account.findMany({ where: { active: true }, select: { id: true, name: true, institution: true, type: true, last4: true } }),
+    readStatement(file, fileType)
+  ]);
+  const layouts = fileType !== "pdf" && !metadata.error && metadata.detectedMapping?.date
+    ? await accountsWithSavedImportLayout(accounts.map(({ id }) => id), fileType, metadata.headers)
+    : [];
+  return suggestStatementAccount(file.name, accounts, endings, layouts);
+}
+
+export async function uploadBatchStatementAction(formData: FormData) {
+  const file = formData.get("file");
+  if (!validStatementFile(file)) return { error: "Choose a readable statement under 10 MB." };
+  const fileType = statementFileType(file.name);
+  if (!fileType) return { error: "Choose a CSV, Excel, or supported credit-card PDF." };
+  const batchId = formString(formData, "batchId");
+  const entry = formString(formData, "entry");
+  if (!/^[a-f0-9-]{36}$/i.test(batchId) || !/^\d{1,9}$/.test(entry)) return { error: "Invalid upload batch." };
 
   const sourceAccountId = formString(formData, "sourceAccountId");
-  const rawData = await parseWorkbookFile(file);
-  const detectedMapping = detectColumnMapping(rawData.headers);
+  const account = await prisma.account.findFirst({ where: { id: sourceAccountId, active: true } });
+  if (!account) return { error: "Choose an active account." };
+  if (fileType === "pdf" && account.type !== AccountType.credit_card) return { error: "Choose a credit-card account for a PDF." };
 
-  const importRecord = await prisma.statementImport.create({
-    data: {
+  const id = `${batchId}-${entry}`;
+  const existing = await prisma.statementImport.findUnique({ where: { id }, select: { sourceAccountId: true, filename: true } });
+  if (existing) {
+    if (existing.sourceAccountId === sourceAccountId && existing.filename === file.name) return { id };
+    return { error: "This file was already uploaded with a different assignment." };
+  }
+
+  const { metadata } = await readStatement(file, fileType);
+  const mapping = !metadata.error && (fileType !== "pdf"
+    ? await getAccountImportMapping(sourceAccountId, fileType, metadata.headers) ?? metadata.detectedMapping
+    : metadata.detectedMapping);
+  const preview = mapping && mapping.date && mapping.description && (mapping.amount || mapping.debit || mapping.credit)
+    && (account.type !== AccountType.investment || mapping.investmentActivity)
+    ? await importPreviewData(metadata, mapping, account) : null;
+
+  await prisma.statementImport.upsert({
+    where: { id },
+    update: {},
+    create: {
+      id,
+      batchId,
       filename: file.name,
       sourceAccountId,
-      fileType: file.name.toLowerCase().endsWith(".xlsx") ? "xlsx" : "csv",
-      importStatus: ImportStatus.pending,
-      rowCount: rawData.rows.length,
-      rawMetadata: serializeImportMetadata({
-        ...rawData,
-        detectedMapping
-      })
+      fileType,
+      importStatus: metadata.error ? ImportStatus.failed : ImportStatus.pending,
+      rowCount: metadata.rows.length + (metadata.sourceSkipped ?? 0),
+      rawMetadata: serializeImportMetadata(metadata),
+      ...preview
     }
   });
 
   revalidatePath("/import");
-  redirect(`/import?importId=${importRecord.id}`);
+  return { id };
 }
 
-export async function applyImportMappingAction(formData: FormData) {
-  const importId = formString(formData, "importId");
-  const statementImport = await prisma.statementImport.findUnique({
-    where: { id: importId }
-  });
+const ledgerEvidence = { id: true, date: true, amount: true, normalizedDescription: true, rawDescription: true, direction: true, accountId: true } as const;
+const ledgerOrder = [{ date: "asc" }, { id: "asc" }] satisfies Prisma.TransactionOrderByWithRelationInput[];
 
-  if (!statementImport) {
-    redirect("/import");
-  }
-
-  const metadata = parseImportMetadata(statementImport.rawMetadata);
-  if (!metadata) {
-    redirect("/import");
-  }
-
-  const mapping = {
-    date: formString(formData, "date") || undefined,
-    description: formString(formData, "description") || undefined,
-    debit: formString(formData, "debit") || undefined,
-    credit: formString(formData, "credit") || undefined,
-    amount: formString(formData, "amount") || undefined,
-    direction: formString(formData, "direction") || undefined
-  };
-
-  const [rules, existingTransactions] = await Promise.all([
+async function importPreviewData(metadata: ImportMetadata, mapping: ImportColumnMapping, account: { id: string; type: AccountType }, start = "", end = "") {
+  const range = statementRange(start, end) ?? undefined;
+  const [rules, scopedRules, existingTransactions, observations] = await Promise.all([
     prisma.categorizationRule.findMany({
       where: { active: true },
       orderBy: { priority: "asc" }
     }),
-    prisma.transaction.findMany({
-      where: { accountId: statementImport.sourceAccountId },
-      select: {
-        date: true,
-        amount: true,
-        accountId: true,
-        normalizedDescription: true
-      }
-    })
+    prisma.scopedTypeRule.findMany({ where: { accountId: account.id } }),
+    prisma.transaction.findMany({ where: { accountId: account.id }, select: ledgerEvidence, orderBy: ledgerOrder }),
+    prisma.statementRowObservation.findMany({ where: { accountId: account.id } })
   ]);
 
-  const previewRows = buildImportPreview({
+  const { previewRows, rowIssues } = inspectImportRows({
     rawData: {
       headers: metadata.headers,
       rows: metadata.rows
     },
     mapping,
-    accountId: statementImport.sourceAccountId,
-    rules,
+    accountId: account.id,
+    accountType: account.type,
+    rules, scopedRules,
     existingTransactions
   });
 
-  await prisma.statementImport.update({
-    where: { id: importId },
-    data: {
-      importStatus: ImportStatus.parsed,
-      parsedTransactionCount: previewRows.length,
-      duplicateCount: previewRows.filter((row) => row.duplicate).length,
-      rawMetadata: serializeImportMetadata({
-        ...metadata,
-        appliedMapping: mapping,
-        previewRows
-      })
-    }
-  });
-
-  const saveTemplateName = formString(formData, "saveTemplateName");
-  if (saveTemplateName) {
-    await prisma.importTemplate.create({
-      data: {
-        name: saveTemplateName,
-        sourceAccountId: statementImport.sourceAccountId,
-        mappingJson: JSON.stringify(mapping)
-      }
-    });
-  }
-
-  revalidatePath("/import");
-  redirect(`/import?importId=${importId}`);
+  const reconciliation = reconcileStatement(previewRows, existingTransactions, range, {}, observations);
+  return {
+    importStatus: ImportStatus.parsed,
+    errorCount: rowIssues.length + (metadata.sourceSkipped ?? 0),
+    parsedTransactionCount: previewRows.length,
+    duplicateCount: reconciliation.rows.filter((row) => row.status === "matched").length,
+    rawMetadata: serializeImportMetadata({ ...metadata, appliedMapping: mapping, previewRows: previewRows.map((row, index) => ({ ...row, duplicate: reconciliation.rows[index].status === "matched" })), rowIssues, reconciliation })
+  };
 }
 
-export async function confirmImportAction(formData: FormData) {
+export async function applyImportMappingAction(formData: FormData) {
   const importId = formString(formData, "importId");
-  const includeDuplicates = formBoolean(formData, "includeDuplicates");
   const statementImport = await prisma.statementImport.findUnique({
-    where: { id: importId }
+    where: { id: importId },
+    include: { sourceAccount: true }
   });
 
-  if (!statementImport) {
+  if (!statementImport || statementImport.importStatus === ImportStatus.imported) {
     redirect("/import");
   }
 
   const metadata = parseImportMetadata(statementImport.rawMetadata);
-  const previewRows = metadata?.previewRows ?? [];
+  if (!metadata || metadata.error) {
+    redirect("/import");
+  }
 
-  await prisma.transaction.createMany({
-    data: previewRows
-      .filter((row) => includeDuplicates || !row.duplicate)
-      .map((row) => ({
-        date: new Date(row.date),
-        amount: row.amount,
-        direction: row.direction,
-        accountId: statementImport.sourceAccountId,
-        merchantName: row.merchantName,
-        rawDescription: row.rawDescription,
-        normalizedDescription: row.normalizedDescription,
-        type: row.type as TransactionType,
-        categoryId: row.categoryId,
-        subcategory: row.subcategory,
-        confidence: row.confidence,
-        sourceFileId: statementImport.id
-      }))
+  const mapping = readImportMapping(formData, metadata.headers);
+
+  await prisma.statementImport.updateMany({
+    where: { id: importId, importStatus: { in: [ImportStatus.pending, ImportStatus.parsed] } },
+    data: await importPreviewData(metadata, mapping, statementImport.sourceAccount, statementImport.rangeStart ?? "", statementImport.rangeEnd ?? "")
   });
 
-  await prisma.statementImport.update({
-    where: { id: importId },
-    data: {
-      importStatus: ImportStatus.imported,
-      importedAt: new Date()
-    }
-  });
+  revalidatePath("/import");
+  redirect(importWorkspacePath(importId, formData));
+}
 
+export async function setStatementRangeAction(formData: FormData) {
+  const id = formString(formData, "importId");
+  const range = statementRange(formString(formData, "rangeStart"), formString(formData, "rangeEnd"));
+  const statement = await prisma.statementImport.findUnique({ where: { id }, include: { sourceAccount: true } });
+  const metadata = parseImportMetadata(statement?.rawMetadata ?? null);
+  if (!range || !statement || !metadata?.previewRows?.length ||
+    (statement.importStatus !== "parsed" && statement.importStatus !== "imported")) redirect(importWorkspacePath(id, formData));
+  const outside = metadata.previewRows.some((row) => row.date.slice(0, 10) < range.start || row.date.slice(0, 10) > range.end);
+  if (outside) {
+    const target = importWorkspacePath(id, formData).replace("#", "&rangeError=1#");
+    redirect(target as Route);
+  }
+  if (statement.importStatus === "imported") {
+    // A receipt can gain coverage dates after confirmation without writing ledger rows.
+    const [ledger, observations] = await Promise.all([
+      prisma.transaction.findMany({ where: { accountId: statement.sourceAccountId }, select: ledgerEvidence, orderBy: ledgerOrder }),
+      prisma.statementRowObservation.findMany({ where: { accountId: statement.sourceAccountId } })
+    ]);
+    const reconciliation = reconcileStatement(metadata.previewRows, ledger, range, {}, observations);
+    await prisma.statementImport.updateMany({ where: { id, updatedAt: statement.updatedAt }, data: {
+      rangeStart: range.start, rangeEnd: range.end,
+      rawMetadata: serializeImportMetadata({ ...metadata, reconciliation })
+    } });
+  } else if (metadata.appliedMapping) {
+    await prisma.statementImport.updateMany({ where: { id, importStatus: "parsed" }, data: {
+      rangeStart: range.start, rangeEnd: range.end,
+      ...await importPreviewData(metadata, metadata.appliedMapping, statement.sourceAccount, range.start, range.end)
+    } });
+  }
   revalidateCorePages();
-  redirect("/transactions");
+  redirect(importWorkspacePath(id, formData));
+}
+
+async function confirmStatement(importId: string, includeDuplicates: boolean, readyOnly = false, choices: Record<number, string> = {}) {
+  return prisma.$transaction(async (database) => {
+    const statement = await database.statementImport.findUnique({ where: { id: importId } });
+    if (!statement || statement.importStatus !== ImportStatus.parsed || (readyOnly && statement.errorCount > 0)) return null;
+    const metadata = parseImportMetadata(statement.rawMetadata);
+    const preview = metadata?.previewRows;
+    if (!metadata || !preview?.length) return null;
+    const range = statementRange(statement.rangeStart ?? "", statement.rangeEnd ?? "") ?? undefined;
+    if (range && preview.some((row) => row.date.slice(0, 10) < range.start || row.date.slice(0, 10) > range.end)) return false;
+
+    const existing = await database.transaction.findMany({ where: { accountId: statement.sourceAccountId }, select: ledgerEvidence, orderBy: ledgerOrder });
+    const previousMatches = await database.statementRowObservation.findMany({ where: { accountId: statement.sourceAccountId } });
+    const unresolved = reconcileStatement(preview, existing, range, {}, previousMatches);
+    const acceptedChoices = Object.fromEntries(Object.entries(choices).filter(([index, target]) => {
+      const row = unresolved.rows[Number(index)];
+      return row?.status === "ambiguous" && (target === "new" || row.candidates?.includes(target));
+    }));
+    const reconciliation = reconcileStatement(preview, existing, range, acceptedChoices, previousMatches);
+    if (reconciliation.rows.some((row) => row.status === "ambiguous")) {
+      await database.statementImport.update({ where: { id: importId }, data: { rawMetadata: serializeImportMetadata({ ...metadata, reconciliation: unresolved }) } });
+      return false;
+    }
+    const observations = reconciliation.rows.flatMap((row, index) => row.transactionId && (!includeDuplicates || range)
+      ? [{ index, transactionId: row.transactionId, reason: row.reason ?? "description" }] : []);
+    const skippedDuplicateIndexes = observations.map(({ index }) => index);
+    const skipped = new Set(skippedDuplicateIndexes);
+    const rules = await database.scopedTypeRule.findMany({ where: { accountId: statement.sourceAccountId } });
+    const rows = preview.flatMap(({ duplicate: _duplicate, dataRow: _dataRow, date, baseType, typeDecision: _decision, ...row }, index) => {
+      if (skipped.has(index)) return [];
+      const candidate = { ...row, accountId: statement.sourceAccountId, type: baseType ?? row.type };
+      const rule = findScopedTypeRule(candidate, rules);
+      return [{ ...candidate, type: rule?.type ?? candidate.type, typeDecision: rule ? `rule:${rule.id}` : null, date: new Date(date), sourceFileId: importId }];
+    });
+    if (rows.length) await database.transaction.createMany({ data: rows });
+    const aliases = observations.filter(({ reason }) => reason !== "description");
+    if (aliases.length) await database.statementRowObservation.createMany({ data: aliases.map(({ index, transactionId }) => ({
+      statementId: importId, rowIndex: index, transactionId, accountId: statement.sourceAccountId,
+      normalizedDescription: preview[index].normalizedDescription
+    })) });
+    await database.statementImport.update({
+      where: { id: importId, importStatus: ImportStatus.parsed },
+      data: {
+        importStatus: ImportStatus.imported, importedAt: new Date(),
+        duplicateCount: skippedDuplicateIndexes.length,
+        rawMetadata: serializeImportMetadata({ ...metadata, reconciliation, confirmation: { skippedDuplicateIndexes, observations } })
+      }
+    });
+    return true;
+  }).catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ["P1008", "P2034", "P2025"].includes(error.code)) return null;
+    throw error;
+  });
+}
+
+export async function confirmImportAction(formData: FormData) {
+  const importId = formString(formData, "importId");
+  const choices = Object.fromEntries([...formData].flatMap(([key, value]) =>
+    /^match-\d+$/.test(key) && typeof value === "string" ? [[Number(key.slice(6)), value]] : []));
+  const ok = await confirmStatement(importId, formBoolean(formData, "includeDuplicates"), false, choices);
+  revalidateCorePages();
+  const target = importWorkspacePath(importId, formData);
+  redirect(ok ? target : target.replace("#", "&reconcile=1#") as Route);
+}
+
+export async function confirmBatchStatementsAction(formData: FormData) {
+  const batchId = formString(formData, "batchId");
+  const ready = await prisma.statementImport.findMany({
+    where: { batchId, importStatus: ImportStatus.parsed, errorCount: 0, parsedTransactionCount: { gt: 0 } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true }
+  });
+  // Confirm in order so statements within this batch can match earlier ledger additions.
+  for (const { id } of ready) await confirmStatement(id, false, true);
+  revalidateCorePages();
+  const query = new URLSearchParams({ batch: batchId, month: resolveImportMonth(formString(formData, "coverageMonth")).selected });
+  redirect((`/import?${query}#batch-review`) as Route);
+}
+
+function queuePath(transactionId: string) {
+  return (`/categorize?${new URLSearchParams({ transaction: transactionId })}`) as Route;
+}
+
+export async function skipQueueTransactionAction(formData: FormData) {
+  const currentId = formString(formData, "transactionId");
+  const where = { ...categorizationQueueWhere, id: { not: currentId } };
+  const next = await prisma.$transaction(async (database) => {
+    const count = await database.transaction.count({ where });
+    if (!count) return null;
+    return database.transaction.findFirst({
+      where,
+      orderBy: { id: "asc" },
+      skip: Math.floor(Math.random() * count),
+      select: { id: true }
+    });
+  });
+  redirect(queuePath(next?.id ?? currentId));
 }
 
 export async function categorizeTransactionAction(formData: FormData) {
@@ -406,7 +636,6 @@ export async function categorizeTransactionAction(formData: FormData) {
     where: { id: transactionId },
     data: {
       categoryId: categoryId || null,
-      type: categoryId ? TransactionType.expense : TransactionType.unknown,
       confidence: ConfidenceLevel.manual
     }
   });
@@ -417,7 +646,6 @@ export async function categorizeTransactionAction(formData: FormData) {
 
 export async function createRuleFromDecisionAction(formData: FormData) {
   const transactionId = formString(formData, "transactionId");
-  const strategy = formString(formData, "strategy");
   const transaction = await prisma.transaction.findUnique({
     where: { id: transactionId }
   });
@@ -427,14 +655,13 @@ export async function createRuleFromDecisionAction(formData: FormData) {
   }
 
   const normalizedText = transaction.normalizedDescription;
-  const firstToken = normalizedText.split(" ")[0];
 
   await prisma.categorizationRule.create({
     data: {
       name: `Auto rule for ${transaction.rawDescription}`,
-      matchText: strategy === "exact" ? normalizedText : firstToken,
-      matchType: strategy === "exact" ? MatchType.exact : MatchType.contains,
-      accountId: strategy === "same-account" ? transaction.accountId : null,
+      matchText: normalizedText,
+      matchType: MatchType.exact,
+      accountId: transaction.accountId,
       categoryId: transaction.categoryId,
       transactionType: transaction.type,
       priority: 50,
@@ -477,8 +704,8 @@ export async function recategorizeUncategorizedAction(formData: FormData) {
   );
 
   if (suggested) {
-    await prisma.transaction.update({
-      where: { id: transactionId },
+    await prisma.transaction.updateMany({
+      where: { ...categorizationQueueWhere, id: transactionId },
       data: {
         categoryId: suggested.categoryId,
         subcategory: suggested.subcategory,
@@ -488,5 +715,5 @@ export async function recategorizeUncategorizedAction(formData: FormData) {
   }
 
   revalidateCorePages();
-  redirect("/categorize");
+  redirect(queuePath(transactionId));
 }

@@ -26,9 +26,11 @@ export type NormalizedCandidateTransaction = {
   confidence: ConfidenceLevel;
 };
 
-export type TransactionWithRelations = Transaction & {
+export type TransactionWithRelations = Omit<Transaction, "typeDecision" | "investmentDestination" | "isOneOff"> & Pick<Partial<Transaction>, "typeDecision" | "investmentDestination" | "isOneOff"> & {
   account: Account;
   category: Category | null;
+  settledExpense?: (Pick<Transaction, "type" | "categoryId" | "isShared" | "personalShareAmount" | "excludeFromSpending">
+    & { account: Pick<Account, "type">; category?: Pick<Category, "name"> | null; merchantName?: string | null; isOneOff?: boolean }) | null;
 };
 
 export type SummaryInput = {
@@ -38,9 +40,12 @@ export type SummaryInput = {
 };
 
 export type MonthlySummary = {
+  earnedTotal: number;
   incomeTotal: number;
   expenseTotal: number;
   investmentTotal: number;
+  investmentWithdrawals: number;
+  sourceReconciliation: number;
   transferTotal: number;
   reimbursementTotal: number;
   refundTotal: number;
@@ -49,13 +54,17 @@ export type MonthlySummary = {
   savingsRate: number;
   creditCardSpend: number;
   upiBankSpend: number;
+  splitSettlementTotal: number;
 };
 
 export type CategorySpendRow = {
   categoryId: string;
   categoryName: string;
   amount: number;
+  cardAmount: number;
+  otherAmount: number;
   expectedAmount: number;
+  hasExpected: boolean;
   difference: number;
 };
 
