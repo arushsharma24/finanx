@@ -1,18 +1,20 @@
 import type { Route } from "next";
+import Image from "next/image";
 import Link from "next/link";
-import { BarChart3, FolderInput, LayoutDashboard, ListTodo, Receipt, Shapes, Tags, WalletCards } from "lucide-react";
+import { BarChart3, FolderInput, LayoutDashboard, ListTodo, Receipt, Settings, Shapes, Tags, WalletCards } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 const navigation = [
-  { href: "/dashboard" as Route, label: "Dashboard", icon: LayoutDashboard },
+  { href: "/dashboard" as Route, label: "Month", icon: LayoutDashboard },
   { href: "/transactions" as Route, label: "Transactions", icon: Receipt },
   { href: "/import" as Route, label: "Import", icon: FolderInput },
-  { href: "/categorize" as Route, label: "Categorize", icon: Shapes },
+  { href: "/review" as Route, label: "Review", icon: Shapes },
   { href: "/rules" as Route, label: "Rules", icon: Tags },
   { href: "/accounts" as Route, label: "Accounts", icon: WalletCards },
   { href: "/categories" as Route, label: "Categories", icon: ListTodo },
-  { href: "/reports/monthly" as Route, label: "Monthly Report", icon: BarChart3 }
+  { href: "/reports/monthly" as Route, label: "Monthly Report", icon: BarChart3 },
+  { href: "/settings" as Route, label: "Settings", icon: Settings }
 ];
 
 export function AppShell({
@@ -23,23 +25,23 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-7xl gap-6 px-4 py-6 lg:px-6">
-      <aside className="hidden w-72 shrink-0 rounded-[2rem] border bg-card/80 p-5 shadow-cockpit lg:block">
-        <div className="mb-8">
+    <div className="mx-auto flex min-h-screen w-full max-w-[1920px] flex-col gap-4 lg:flex-row lg:gap-6 px-4 py-6 lg:px-6">
+      <aside className="shrink-0 rounded-lg border bg-card p-4 lg:w-64 lg:p-5">
+        <div className="mb-4 flex items-center gap-3 lg:mb-8">
+          <Image src="/finanx-mark.svg" alt="" width={32} height={32} />
           <p className="text-sm font-medium uppercase tracking-[0.25em] text-primary">Finanx</p>
-          <h1 className="mt-2 text-2xl font-semibold">Personal finance cockpit</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Built for salary-cycle clarity, not generic bookkeeping.</p>
         </div>
-        <nav className="space-y-2">
+        <nav aria-label="Main navigation" className="flex flex-wrap gap-1 lg:block lg:space-y-2">
           {navigation.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 className={cn(
-                  "flex items-center gap-3 rounded-2xl px-4 py-3 text-sm transition-colors",
+                  "flex items-center gap-3 rounded-md px-4 py-3 text-[15px] font-medium transition-colors",
                   active ? "bg-primary text-primary-foreground" : "hover:bg-secondary"
                 )}
+                aria-current={active ? "page" : undefined}
                 href={item.href}
                 key={item.href}
               >
@@ -50,7 +52,7 @@ export function AppShell({
           })}
         </nav>
       </aside>
-      <main className="flex-1 rounded-[2rem] border bg-white/80 p-4 shadow-cockpit backdrop-blur md:p-6">{children}</main>
+      <main className="min-w-0 flex-1 px-0 py-2 lg:px-2">{children}</main>
     </div>
   );
 }
