@@ -209,7 +209,7 @@ export default async function ImportPage({
                       <input name="importId" type="hidden" value={activeImport.id} />
                       <input name="coverageMonth" type="hidden" value={month} />
                       <input name="batchId" type="hidden" value={batchId ?? activeImport.batchId ?? ""} />
-                      <ImportMappingFields headers={metadata.headers}
+                      <ImportMappingFields assistant key={activeImport.id} headers={metadata.headers}
                         mapping={metadata.appliedMapping ?? savedMapping ?? metadata.detectedMapping}
                         spreadsheet={activeImport.fileType !== "pdf"} investment={activeImport.sourceAccount.type === "investment"} />
                       {activeImport.fileType !== "pdf" && (

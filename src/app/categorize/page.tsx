@@ -40,6 +40,7 @@ export default async function CategorizePage({ searchParams }: { searchParams: P
         <Card>
           <CardHeader>
             <CardTitle>Simple categorization queue</CardTitle>
+              <Link className="text-sm font-medium text-primary underline" href="/categorize/assistant">AI category assistant</Link>
             <CardDescription>{queueCount} transactions still need attention. Choose a category or review the transaction type in Transactions.</CardDescription>
           </CardHeader>
           <CardContent>

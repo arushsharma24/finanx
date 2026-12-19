@@ -92,6 +92,7 @@ export default async function ReviewPage({ searchParams }: {
               <div className="mt-3 flex flex-wrap gap-4 text-sm font-medium text-primary">
                 <Link className="underline" href={{ pathname: "/dashboard", query: { month } }}>Overview</Link>
                 <Link className="underline" href="/categorize">Add category detail</Link>
+              <Link className="text-sm font-medium text-primary underline" href="/categorize/assistant">AI category assistant</Link>
                 {!transaction && <a className="underline" href="#review-history">Review history</a>}
                 {row && <Link className="underline" href={{ pathname: "/transactions", query: { month, edit: row.id }, hash: "edit-transaction" }}>Transaction details</Link>}
               </div>

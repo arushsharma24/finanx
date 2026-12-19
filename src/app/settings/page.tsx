@@ -63,6 +63,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </form>
           </CardContent>
         </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>AI playground</CardTitle>
+            <CardDescription>Try prompts and compare local Ollama models on sample statements and transactions.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Link className={buttonVariants({ variant: "outline" })} href="/settings/playground">Open playground</Link>
+          </CardContent>
+        </Card>
         <Card id="tour">
           <CardHeader>
             <CardTitle>Finanx tour</CardTitle>

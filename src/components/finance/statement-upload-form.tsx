@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { maxStatementBytes, statementFileType, type StatementAccount } from "@/lib/finance/statement-account-match";
 
+import { StatementHint } from "./statement-hint";
+
 type Entry = {
   key: number;
   file: File;
@@ -168,6 +170,8 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
                   {entry.error && <p className="text-destructive">{entry.error}</p>}
                   {entry.checking && <p className="text-muted-foreground">Checking for an account match…</p>}
                   {entry.reason && <p className="text-muted-foreground">Suggested · {entry.reason}</p>}
+                  {!entry.importId && !uploading && !fileError(entry.file) && statementFileType(entry.file.name) === "pdf" && <StatementHint file={entry.file} onAccount={({ accountId, reason }) =>
+                    update(entry.key, current => ({ ...current, accountId, reason, checking: false }))} />}
                   {entry.importId && <p className="text-muted-foreground">Uploaded</p>}
                 </div>
                 <Select aria-label={`Account for ${entry.file.name}`} value={entry.accountId}

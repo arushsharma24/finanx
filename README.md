@@ -32,6 +32,24 @@ For an existing ledger, back up the SQLite file before running `npm run db:setup
 
 For cleanup, choose **Categories → Edit categories**. Expand a parent to manage its subcategories. Delete an unused label by selecting **Delete** and confirming. Remove children and clear saved targets first. Transactions, rules and adjustments protect labels they reference.
 
+## Try local AI
+
+Start Ollama on this computer and open **Settings → AI playground**. Fast defaults to `qwen3.5:4b`. Deep defaults to the installed `gemma4:12b` if available, or `qwen3.5:9b`. Choose installed models and save the profiles in this browser. The category benchmark uses synthetic examples and the full list of active category paths.
+
+Finanx sends prompts to Ollama at `127.0.0.1:11434` and rejects remote models. One generation runs at a time per app process, with up to eight waiting. The two-minute limit includes queue time. Playground responses never change your ledger.
+
+### Review suggested categories
+
+Go to **Review → AI category assistant**. Choose Fast or Deep and request suggestions for up to five expenses. Each request uses the entry’s description, display name, notes and active category paths. Choose **Archived labels only** to focus on older labels. The assistant skips manual decisions, credits and other transaction types.
+
+Read the reasons as suggestions. Change any category in the dropdown, then tick **Apply** beside each choice you approve. **Apply selected and continue** saves those categories as manual decisions. Return to the start to revisit unchecked expenses. No model output creates a rule or changes transaction types.
+
+### Check an import
+
+After selecting a PDF in **Import**, choose **Identify PDF with local AI** for an issuer and statement type estimate. The Deep profile receives up to 20 lines from page one with digits hidden. The estimate leaves the account selector and supported PDF formats unchanged.
+
+For bank and card CSV or Excel files, open **Change column mapping** and choose **Suggest columns with local AI**. Only column headings go to Deep. Review the proposal before choosing **Use suggested columns**, check date order and signs, then **Build preview**. Import confirmation remains a separate step.
+
 ## Review investments
 
 Open a month and choose **Invested** for net bank contributions. **Portfolio** accumulates units across months. Use **Holdings & links** on a bank entry to connect one or more purchases or sales, even across months. Linking never creates another cash transaction. Use **Change type** to set an investment destination when a bank description is ambiguous.
