@@ -46,9 +46,9 @@ export async function getDashboardData(months: string[]) {
     const sources = coverage.get(month) ?? [];
     const proposals = edges.get(month) ?? findTypeConflicts([previousMonth(month), month, months[index + 1]].flatMap((key) =>
       byMonth.get(key)?.transactions ?? []), month, repaymentDecisions);
-    const proposed = new Set(proposals.map(({ id }) => id));
+    const proposed = new Set(proposals.flatMap(({ edits }) => edits.map(({ row }) => row.id)));
     const questions = [
-      ...data.transactions.flatMap((row) => proposed.has(`direction:${row.id}`) ? [] : purposeQuestion(row)?.metrics ?? []),
+      ...data.transactions.flatMap((row) => proposed.has(row.id) ? [] : purposeQuestion(row)?.metrics ?? []),
       ...proposals.flatMap((proposal) => proposalMetrics(proposal, month))
     ];
 

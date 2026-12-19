@@ -88,7 +88,7 @@ export function CategorizeQueue({
             <input name="transactionId" type="hidden" value={transaction.id} />
             <select name="categoryId" aria-label="All categories" className="rounded-xl border px-3" required defaultValue="">
               <option value="">Choose any category</option>
-              {detailCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+              {[...detailCategories].sort((a, b) => a.name.localeCompare(b.name)).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
             </select>
             <Button type="submit">Apply category</Button>
             <Link className="self-center text-sm font-medium text-primary underline" href={{ pathname: "/review", query: { transaction: transaction.id, month: transaction.date.toISOString().slice(0, 7) } }}>Change type</Link>

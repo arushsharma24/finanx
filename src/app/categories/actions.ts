@@ -14,3 +14,23 @@ export async function updateCategoryTarget(formData: FormData) {
   await prisma.category.updateMany({ where: { id, active: true }, data: { expectedMonthlyAmount: expected || null } });
   for (const path of ["/categories", "/dashboard", "/reports/monthly"]) revalidatePath(path);
 }
+
+export async function deleteUnusedCategory(formData: FormData) {
+  const id = formData.get("confirmDelete");
+  if (typeof id !== "string" || !id) return;
+
+  // Check every reference in the DELETE itself. An import or rule may have
+  // started using the category since the user opened the page.
+  const { count } = await prisma.category.deleteMany({
+    where: {
+      id, active: true, expectedMonthlyAmount: null,
+      children: { none: {} }, transactions: { none: {} }, rules: { none: {} },
+      monthlyAdjustments: { none: {} }, sharedAdjustments: { none: {} }
+    }
+  });
+  if (!count) redirect("/categories?edit=1&issue=protected");
+  for (const path of [
+    "/categories", "/dashboard", "/reports/monthly", "/transactions", "/rules", "/review",
+    "/import", "/categorize", "/categorize/assistant", "/settings/playground"
+  ]) revalidatePath(path);
+}

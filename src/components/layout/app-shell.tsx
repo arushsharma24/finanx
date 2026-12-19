@@ -1,12 +1,13 @@
 import type { Route } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { BarChart3, FolderInput, LayoutDashboard, ListTodo, Receipt, Settings, Shapes, Tags, WalletCards } from "lucide-react";
+import { ChartPie, BarChart3, FolderInput, LayoutDashboard, ListTodo, Receipt, Settings, Shapes, Tags, WalletCards } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 const navigation = [
-  { href: "/dashboard" as Route, label: "Month", icon: LayoutDashboard },
+  { href: "/dashboard" as Route, label: "Overview", icon: LayoutDashboard },
+  { href: "/portfolio" as Route, label: "Portfolio", icon: ChartPie },
   { href: "/transactions" as Route, label: "Transactions", icon: Receipt },
   { href: "/import" as Route, label: "Import", icon: FolderInput },
   { href: "/review" as Route, label: "Review", icon: Shapes },
@@ -27,10 +28,10 @@ export function AppShell({
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-[1920px] flex-col gap-4 lg:flex-row lg:gap-6 px-4 py-6 lg:px-6">
       <aside className="shrink-0 rounded-lg border bg-card p-4 lg:w-64 lg:p-5">
-        <div className="mb-4 flex items-center gap-3 lg:mb-8">
+        <Link href="/dashboard" className="mb-4 flex items-center gap-3 lg:mb-8">
           <Image src="/finanx-mark.svg" alt="" width={32} height={32} />
           <p className="text-sm font-medium uppercase tracking-[0.25em] text-primary">Finanx</p>
-        </div>
+        </Link>
         <nav aria-label="Main navigation" className="flex flex-wrap gap-1 lg:block lg:space-y-2">
           {navigation.map((item) => {
             const Icon = item.icon;

@@ -68,3 +68,15 @@ export function suggestStatementAccount(
   if (layoutMatches.length === 1) return { accountId: layoutMatches[0].id, reason: "Matches this account’s saved column layout" };
   if (scoped.length === 1 && issuerMatches(scoped[0])) return { accountId: scoped[0].id, reason: "Institution matches filename" };
 }
+
+export function matchPdfIssuer(issuer: string, accounts: StatementAccount[], endings: string[]): StatementAccountMatch | undefined {
+  if (endings.length > 1) return;
+  const issuerWords = words(issuer).filter(word => !generic.has(word) && word !== "limited" && word !== "ltd");
+  if (!issuerWords.length) return;
+  const cards = accounts.filter(account => {
+    if (account.type !== "credit_card" || (endings.length && account.last4 !== endings[0])) return false;
+    const institution = words(account.institution ?? "");
+    return issuerWords.every(word => institution.includes(word));
+  });
+  if (cards.length === 1) return { accountId: cards[0].id, reason: "Only eligible card matches the PDF issuer" };
+}

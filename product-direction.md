@@ -63,7 +63,7 @@ Use one flow type per transaction. Category, merchant, personal share and invest
 | --- | --- |
 | Salary, interest or confirmed other earnings | Add to Earned. A generic incoming UPI payment has no proven purpose. Show it as unresolved until a rule or decision explains it. |
 | Purchase, including an unlabelled purchase | Add the personal share if entered, otherwise the full expense to Spent. Excluded rows contribute zero. |
-| Refund or incoming split settlement | Reduce Spent when received. Inherit the original category and card source when linked. A settlement already accounted for through a personal share contributes zero. Outgoing split payments increase Spent if not already represented. |
+| Refund or incoming split settlement | Linked incoming split settlements reduce Spent in the original expense month and inherit its category and card source. Preserve the posting date for cash activity. Unlinked repayments and merchant refunds reduce Spent when received. A settlement already accounted for through a personal share contributes zero. Outgoing split payments increase Spent if not already represented. |
 | Reimbursement | Keep separate from Earned. Show separately in the monthly arithmetic. Never also treat it as a refund. |
 | Card payment or own-account transfer | Both legs contribute zero. A clear single leg can be a transfer even before the other file arrives. Preserve both records. |
 | SIP, lump sum or transfer into a broker | Add the external contribution once to Invested. Show withdrawals separately. Net invested equals contributions less withdrawals. Internal trades and reinvested proceeds add nothing. |
@@ -120,7 +120,7 @@ My defaults are in bold. Each is reversible without changing the statement ledge
 | How much to review | **Resolve money movements, leave labels optional** | Use a full category pass only for months where detailed budgeting matters. |
 | Ambiguous credits | **Show separately until explained** | Include a provisional estimate alongside Earned if seeing the upper bound is useful. |
 | Investment boundary | **Money sent to invest** | Track purchases separately if idle broker cash becomes important. Keep historical funding comparable. |
-| Split timing | **Reduce spend on settlement unless a share is already set** | Enter my share at purchase for large or slow-to-settle expenses. |
+| Split timing | **Reduce the original expense month for linked repayments** | Keep the credit on its actual bank date. A recorded personal share takes precedence. |
 | Period | **Calendar month** | Add a salary-cycle toggle if pay dates routinely distort comparisons. |
 | Automation | **Preview new rules, then auto-apply narrow approved ones** | Keep all type changes manual for mixed-use counterparties. |
 

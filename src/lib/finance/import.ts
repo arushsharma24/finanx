@@ -3,6 +3,7 @@ import { read, utils } from "xlsx";
 
 import { applyCategorizationRules } from "./categorization";
 import { findScopedTypeRule } from "./scoped-type-rules";
+import type { statementRefundHints } from "./refund-candidates";
 import type { Reconciliation } from "./reconciliation";
 import { buildTransactionFingerprint } from "./duplicates";
 import { normalizeCandidateTransaction, normalizeDescription } from "./normalize";
@@ -41,6 +42,9 @@ export type ImportMetadata = {
   appliedMapping?: ImportColumnMapping;
   previewRows?: ImportPreviewRow[];
   sourceSkipped?: number;
+  pdfParsers?: import("./credit-card-pdf").CreditCardPdfParser[];
+  refundHints?: ReturnType<typeof statementRefundHints>;
+  categoryHints?: { date: string; description: string; category: string; count: number }[];
   sourceIssues?: { page: number; line: number; reason: string; text: string }[];
   reconciliation?: Reconciliation;
   confirmation?: { skippedDuplicateIndexes: number[]; observations?: { index: number; transactionId: string; reason: string }[] };

@@ -43,24 +43,24 @@ body {
 
 :root.dark {
   color-scheme: dark;
-  --background: 215 26% 11%;
+  --background: 220 9% 5%;
   --foreground: 210 25% 94%;
-  --card: 215 23% 15%;
+  --card: 220 8% 8%;
   --card-foreground: 210 25% 94%;
-  --popover: 215 22% 17%;
+  --popover: 220 8% 11%;
   --popover-foreground: 210 25% 94%;
   --primary: 173 64% 56%;
   --primary-foreground: 216 35% 10%;
-  --secondary: 211 20% 23%;
+  --secondary: 220 8% 16%;
   --secondary-foreground: 210 25% 94%;
-  --muted: 215 20% 20%;
+  --muted: 220 8% 13%;
   --muted-foreground: 215 18% 73%;
-  --accent: 181 26% 25%;
+  --accent: 181 20% 19%;
   --accent-foreground: 210 25% 94%;
   --destructive: 0 88% 73%;
   --destructive-foreground: 0 50% 13%;
-  --border: 215 18% 29%;
-  --input: 215 18% 33%;
+  --border: 220 9% 22%;
+  --input: 220 9% 38%;
   --ring: 173 64% 56%;
   --chart-1: 173 64% 56%;
   --chart-2: 26 95% 64%;

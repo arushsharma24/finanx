@@ -1,3 +1,4 @@
+import { spendingGroups } from "../src/lib/finance/spending-categories";
 import {
   AccountType,
   MatchType,
@@ -13,27 +14,24 @@ const prisma = new PrismaClient();
 const aprilStart = new Date("2026-04-01T00:00:00.000Z");
 const aprilEnd = new Date("2026-04-30T23:59:59.999Z");
 
-const categories = [
-  { name: "Housing / Rent", expectedMonthlyAmount: 18000, color: "#0f766e" },
-  { name: "Food Delivery", expectedMonthlyAmount: 8000, color: "#f97316" },
-  { name: "Eating Out / Dates", expectedMonthlyAmount: 6000, color: "#fb923c" },
+const targets = [
+  { name: "Home › Rent", expectedMonthlyAmount: 18000, color: "#0f766e" },
+  { name: "Food delivery", expectedMonthlyAmount: 8000, color: "#f97316" },
+  { name: "Dining", expectedMonthlyAmount: 6000, color: "#fb923c" },
   { name: "Groceries", expectedMonthlyAmount: 8000, color: "#65a30d" },
-  { name: "Bike / Fuel / Parking", expectedMonthlyAmount: 4000, color: "#0f766e" },
-  { name: "Alcohol / Cigarettes", expectedMonthlyAmount: 2500, color: "#dc2626" },
-  { name: "Shopping / Clothes", expectedMonthlyAmount: 7000, color: "#2563eb" },
-  { name: "Gadgets / Fitness / Personal Gear", expectedMonthlyAmount: 6000, color: "#7c3aed" },
-  { name: "Home / Decor / Furniture", expectedMonthlyAmount: 5000, color: "#b45309" },
-  { name: "Maid / Services", expectedMonthlyAmount: 3000, color: "#0891b2" },
+  { name: "Transport", expectedMonthlyAmount: 4000, color: "#0f766e" },
+  { name: "Entertainment › Alcohol & tobacco", expectedMonthlyAmount: 2500, color: "#dc2626" },
+  { name: "Shopping › Clothing", expectedMonthlyAmount: 7000, color: "#2563eb" },
+  { name: "Shopping › Personal gear", expectedMonthlyAmount: 6000, color: "#7c3aed" },
+  { name: "Home › Decor & furniture", expectedMonthlyAmount: 5000, color: "#b45309" },
+  { name: "Home › Household help", expectedMonthlyAmount: 3000, color: "#0891b2" },
   { name: "Utilities", expectedMonthlyAmount: 2500, color: "#0ea5e9" },
-  { name: "Entertainment / Movies", expectedMonthlyAmount: 2000, color: "#db2777" },
+  { name: "Entertainment › Movies", expectedMonthlyAmount: 2000, color: "#db2777" },
   { name: "Travel", expectedMonthlyAmount: 5000, color: "#0284c7" },
-  { name: "Health / Medicine", expectedMonthlyAmount: 2500, color: "#059669" },
-  { name: "Gifts / Family", expectedMonthlyAmount: 4000, color: "#7c2d12" },
+  { name: "Health", expectedMonthlyAmount: 2500, color: "#059669" },
+  { name: "Gifts › Family", expectedMonthlyAmount: 4000, color: "#7c2d12" },
   { name: "Subscriptions", expectedMonthlyAmount: 1500, color: "#4f46e5" },
-  { name: "Reimbursements", expectedMonthlyAmount: 0, color: "#16a34a" },
-  { name: "Investments", expectedMonthlyAmount: 112000, color: "#0f766e" },
-  { name: "Transfers", expectedMonthlyAmount: 0, color: "#475569" },
-  { name: "Misc / Unknown", expectedMonthlyAmount: 10000, color: "#64748b" }
+  { name: "Other", expectedMonthlyAmount: 10000, color: "#64748b" }
 ];
 
 const accounts = [
@@ -50,26 +48,22 @@ const accounts = [
 ];
 
 const ruleSeeds = [
-  ["ZOMATO", "Food Delivery"],
-  ["SWIGGY", "Food Delivery"],
+  ["ZOMATO", "Food delivery"],
+  ["SWIGGY", "Food delivery"],
   ["AMAZON NOW", "Groceries"],
   ["BLINKIT", "Groceries"],
   ["ZEPTO", "Groceries"],
-  ["HPCL", "Bike / Fuel / Parking"],
-  ["BPCL", "Bike / Fuel / Parking"],
-  ["INDIAN OIL", "Bike / Fuel / Parking"],
-  ["PVR", "Entertainment / Movies"],
-  ["INOX", "Entertainment / Movies"],
-  ["MEESHO", "Home / Decor / Furniture"],
-  ["RENT", "Housing / Rent"],
-  ["MAID", "Maid / Services"],
-  ["LIQUOR", "Alcohol / Cigarettes"],
-  ["WINE", "Alcohol / Cigarettes"],
-  ["SMOKE", "Alcohol / Cigarettes"],
-  ["SIP", "Investments"],
-  ["ZERODHA", "Investments"],
-  ["INDMONEY", "Investments"],
-  ["CREDIT CARD PAYMENT", "Transfers"]
+  ["HPCL", "Transport"],
+  ["BPCL", "Transport"],
+  ["INDIAN OIL", "Transport"],
+  ["PVR", "Entertainment › Movies"],
+  ["INOX", "Entertainment › Movies"],
+  ["MEESHO", "Home › Decor & furniture"],
+  ["RENT", "Home › Rent"],
+  ["MAID", "Home › Household help"],
+  ["LIQUOR", "Entertainment › Alcohol & tobacco"],
+  ["WINE", "Entertainment › Alcohol & tobacco"],
+  ["SMOKE", "Entertainment › Alcohol & tobacco"],
 ] as const;
 
 async function main() {
@@ -90,15 +84,20 @@ async function main() {
     )
   );
 
-  const categoryRecords = await Promise.all(
-    categories.map((category) =>
-      prisma.category.create({
-        data: category
-      })
-    )
-  );
-
-  const categoryByName = new Map(categoryRecords.map((category) => [category.name, category]));
+  const categoryByName = new Map<string, { id: string }>();
+  for (const [parent, children] of Object.entries(spendingGroups)) {
+    for (const name of [parent, ...children]) {
+      const path = name === parent ? name : parent + " › " + name;
+      const target = targets.find((item) => item.name === path);
+      const category = await prisma.category.create({
+        data: {
+          name, parentCategoryId: name === parent ? null : categoryByName.get(parent)!.id,
+          expectedMonthlyAmount: target?.expectedMonthlyAmount, color: target?.color
+        }
+      });
+      categoryByName.set(path, category);
+    }
+  }
   const accountByName = new Map(accountRecords.map((account) => [account.name, account]));
 
   await Promise.all(
@@ -109,12 +108,7 @@ async function main() {
           matchText: matchText.toLowerCase(),
           matchType: MatchType.contains,
           categoryId: categoryByName.get(categoryName)!.id,
-          transactionType:
-            categoryName === "Investments"
-              ? TransactionType.investment
-              : categoryName === "Transfers"
-                ? TransactionType.transfer
-                : TransactionType.expense,
+          transactionType: TransactionType.expense,
           priority: index + 1
         }
       })
@@ -181,7 +175,7 @@ async function main() {
         amount: 18000,
         direction: TransactionDirection.outflow,
         transactionType: TransactionType.expense,
-        categoryId: categoryByName.get("Housing / Rent")!.id
+        categoryId: categoryByName.get("Home › Rent")!.id
       },
       {
         monthStart: aprilStart,
@@ -191,7 +185,7 @@ async function main() {
         amount: 30000,
         direction: TransactionDirection.outflow,
         transactionType: TransactionType.expense,
-        categoryId: categoryByName.get("Home / Decor / Furniture")!.id
+        categoryId: categoryByName.get("Home › Decor & furniture")!.id
       },
       {
         monthStart: aprilStart,
@@ -201,7 +195,7 @@ async function main() {
         amount: 38161.42,
         direction: TransactionDirection.outflow,
         transactionType: TransactionType.expense,
-        categoryId: categoryByName.get("Misc / Unknown")!.id
+        categoryId: categoryByName.get("Other")!.id
       }
     ]
   });
@@ -268,7 +262,7 @@ async function main() {
       description: "April Splitwise receivable adjustment",
       amount: 8866,
       adjustmentType: SharedAdjustmentType.reduce_expense,
-      categoryId: categoryByName.get("Misc / Unknown")!.id,
+      categoryId: categoryByName.get("Other")!.id,
       notes: "Seeded from prompt monthly summary."
     }
   });

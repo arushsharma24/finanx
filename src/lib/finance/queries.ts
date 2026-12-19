@@ -2,6 +2,7 @@ import { Prisma, TransactionDirection, TransactionType } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 
+import { categoryOptions, categoryWithParent } from "./category-paths";
 import { computeCategorySpend, computeMonthlySummary, generateMonthlyInsights } from "./reporting";
 import { computeContributions } from "./contributions";
 import { createMonthPeriod, formatMonthValue } from "./period";
@@ -21,12 +22,12 @@ export async function getReferenceData() {
       orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
       include: {
         account: true,
-        category: true
+        category: categoryWithParent
       }
     })
   ]);
 
-  return { accounts, categories, rules };
+  return { accounts, categories: categoryOptions(categories), rules };
 }
 
 export async function getFinanceSummaryInput(period: ReportingPeriod, db: Prisma.TransactionClient = prisma): Promise<SummaryInput> {
@@ -40,8 +41,12 @@ export async function getFinanceSummaryInput(period: ReportingPeriod, db: Prisma
       },
       include: {
         account: true,
-        category: true,
-        settledExpense: { include: { account: true, category: true } }
+        category: categoryWithParent,
+        settledExpense: { include: { account: true, category: categoryWithParent } },
+        splitSettlements: {
+          where: { type: "split_settlement", direction: "inflow" },
+          include: { account: true, category: categoryWithParent }
+        }
       },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }]
     }),
@@ -76,7 +81,7 @@ export async function getPeriodFinanceSnapshot(monthValue?: string | null, input
   const [summaryInput, categories] = await Promise.all([
     input ?? getFinanceSummaryInput(period),
     prisma.category.findMany({
-      where: { active: true },
+      // Archived categories preserve the exact labels on historical spending.
       orderBy: { name: "asc" }
     })
   ]);
@@ -169,7 +174,7 @@ export async function getLargestTransactions(monthValue?: string | null) {
     },
     include: {
       account: true,
-      category: true
+      category: categoryWithParent
     },
     orderBy: {
       amount: "desc"
@@ -203,7 +208,9 @@ export async function getTransactionList(filters: {
   categoryId?: string | null;
   merchant?: string;
   type?: string | null;
-  uncategorizedOnly?: boolean;
+  page?: number;
+  edit?: string;
+  uncertainOnly?: boolean;
   sharedOnly?: boolean;
   search?: string | null;
 }) {
@@ -231,7 +238,8 @@ export async function getTransactionList(filters: {
   }
 
   if (filters.categoryId) {
-    where.categoryId = filters.categoryId;
+    if (filters.categoryId === "uncategorized") where.categoryId = null;
+    else where.OR = [{ categoryId: filters.categoryId }, { category: { parentCategoryId: filters.categoryId } }];
   }
 
   if (filters.merchant) where.merchantName = filters.merchant;
@@ -240,9 +248,7 @@ export async function getTransactionList(filters: {
     where.type = filters.type as TransactionType;
   }
 
-  if (filters.uncategorizedOnly) {
-    where.OR = [{ categoryId: null }, { confidence: { in: ["low", "medium"] } }];
-  }
+  if (filters.uncertainOnly) where.confidence = { in: ["low", "medium"] };
 
   if (filters.sharedOnly) {
     where.isShared = true;
@@ -260,14 +266,24 @@ export async function getTransactionList(filters: {
     };
   }
 
-  const transactions = await prisma.transaction.findMany({
+  const pageSize = 50;
+  const totals = await prisma.transaction.findMany({
     where,
-    include: {
-      account: true,
-      category: true
-    },
-    orderBy: [{ date: "desc" }, { createdAt: "desc" }]
+    select: {
+      amount: true, direction: true, date: true, type: true, accountId: true, categoryId: true,
+      account: { select: { name: true } }, category: { select: { name: true, parentCategory: { select: { name: true } } } }
+    }
   });
+  const pages = Math.max(1, Math.ceil(totals.length / pageSize));
+  const page = Math.min(pages, Math.max(1, Math.floor(filters.page || 1)));
+  const include = { account: true, category: categoryWithParent };
+  const [transactions, editTransaction] = await Promise.all([
+    prisma.transaction.findMany({
+      where, include, skip: (page - 1) * pageSize, take: pageSize,
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }]
+    }),
+    filters.edit ? prisma.transaction.findFirst({ where: { ...where, id: filters.edit }, include }) : null
+  ]);
 
-  return { period, transactions };
+  return { period, transactions, totals, page, pages, editTransaction };
 }

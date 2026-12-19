@@ -19,6 +19,7 @@ export async function ImportCoverage({ requestedMonth }: { requestedMonth?: stri
   const { selected, current } = resolveImportMonth(requestedMonth);
   const inProgress = selected === current;
   const [accounts, monthOptions] = await Promise.all([getImportCoverage(selected), getMonthOptions({ selected, current })]);
+  const missing = accounts.filter((account) => account.status === "missing");
   const ready = accounts.filter((account) => account.batchReady);
   const reviewCount = accounts.filter((account) => account.status === "reviewed" || account.status === "no_activity").length;
 
@@ -38,6 +39,17 @@ export async function ImportCoverage({ requestedMonth }: { requestedMonth?: stri
           <>
             <p className="text-sm font-medium">{createMonthPeriod(selected).label}{inProgress ? " (in progress)" : ""} · {reviewCount} of {accounts.length} accounts checked</p>
             <p className="text-sm text-muted-foreground">Statement dates establish coverage. Transaction dates determine the month each entry affects.</p>
+            {missing.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span>Upload missing statements</span>
+                {missing.map(({ id, name }) => (
+                  <Link key={id} className="rounded-md border px-3 py-1.5 font-medium text-primary hover:bg-secondary"
+                    href={{ pathname: "/import", query: { month: selected, account: id }, hash: "upload" }}>
+                    {name}
+                  </Link>
+                ))}
+              </div>
+            )}
             {!inProgress && ready.length > 0 && <form action={reviewCleanCoverage} className="space-y-2">
               <input type="hidden" name="month" value={selected} />
               <p className="text-sm">Full statement ranges with no skipped rows or ledger discrepancies · {ready.map(({ name }) => name).join(", ")}</p>
@@ -47,7 +59,7 @@ export async function ImportCoverage({ requestedMonth }: { requestedMonth?: stri
               {accounts.map((account) => {
                 const checked = account.status === "reviewed" || account.status === "no_activity";
                 return (
-                  <li className="space-y-3 rounded-2xl border p-4" key={account.id}>
+                  <li id={"coverage-" + account.id} className="scroll-mt-4 space-y-3 rounded-2xl border p-4" key={account.id}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="font-medium">{account.name}</p>

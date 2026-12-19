@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { getFinanceSummaryInput, getMonthOptions } from "@/lib/finance/queries";
 import { computeContributions, headlineMetrics, sumContributions, validTypeForDirection } from "@/lib/finance/contributions";
+import { sources } from "@/lib/finance/destinations";
 import { getDashboardCoverage, resolveImportMonth } from "@/lib/finance/import-coverage";
 import { proposalMetrics, purposeQuestion } from "@/lib/finance/metric-review";
 import { createMonthPeriod, formatMonthValue } from "@/lib/finance/period";
@@ -64,9 +65,10 @@ export default async function ReviewPage({ searchParams }: {
     const magnitude = Math.max(0, ...impacts.map(({ paise }) => Math.abs(paise)));
     return { ...proposal, impacts, magnitude };
   }).sort((a, b) => b.magnitude - a.magnitude);
+  const proposed = new Set(relevant.flatMap(({ edits }) => edits.map(({ row }) => row.id)));
   const unresolved = (input?.transactions ?? []).flatMap((row) => {
     const question = purposeQuestion(row);
-    if (!question || !validTypeForDirection(row.type, row.direction) || (metric && !question.metrics.includes(metric))) return [];
+    if (proposed.has(row.id) || !question || !validTypeForDirection(row.type, row.direction) || (metric && !question.metrics.includes(metric))) return [];
     return [{ row, ...question }];
   }).sort((a, b) => Number(b.row.amount) - Number(a.row.amount));
   const evidence = input ? await getDashboardCoverage([month], input.transactions) : null;
@@ -88,7 +90,7 @@ export default async function ReviewPage({ searchParams }: {
                   href={{ pathname: "/review", query: { month, metric: key } }}>{toTitleCase(key)}</Link>)}
               </nav>}
               <div className="mt-3 flex flex-wrap gap-4 text-sm font-medium text-primary">
-                <Link className="underline" href={{ pathname: "/dashboard", query: { month } }}>Month</Link>
+                <Link className="underline" href={{ pathname: "/dashboard", query: { month } }}>Overview</Link>
                 <Link className="underline" href="/categorize">Add category detail</Link>
                 {!transaction && <a className="underline" href="#review-history">Review history</a>}
                 {row && <Link className="underline" href={{ pathname: "/transactions", query: { month, edit: row.id }, hash: "edit-transaction" }}>Transaction details</Link>}
@@ -118,7 +120,8 @@ export default async function ReviewPage({ searchParams }: {
               </label>
               <label className="space-y-1 text-sm font-medium">
                 <span>Investment destination (optional)</span>
-                <Input name="destination" defaultValue={destination ?? row.investmentDestination ?? ""} maxLength={120} />
+                <datalist id="destinations">{Object.values(sources).map((label) => <option key={label} value={label} />)}</datalist>
+                <Input list="destinations" name="destination" defaultValue={destination ?? row.investmentDestination ?? ""} maxLength={120} />
               </label>
               <label className="flex items-center gap-2 py-2 text-sm">
                 <input type="checkbox" name="remember" value="1" defaultChecked={params.remember === "1"} />
@@ -177,7 +180,7 @@ export default async function ReviewPage({ searchParams }: {
 
         {!transaction && (
           <Card>
-            <CardHeader><CardTitle>Affects totals</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Suggested corrections & links</CardTitle></CardHeader>
             <CardContent className="space-y-4">
               {relevant.length ? (
                 <form method="get" className="space-y-3">
@@ -196,8 +199,12 @@ export default async function ReviewPage({ searchParams }: {
                   <Button type="submit">Preview selected changes</Button>
                 </form>
               ) : <p className="text-sm text-muted-foreground">No suggested type corrections for this month.</p>}
+              {relevant.filter((proposal) => proposal.id.startsWith("investment:")).map(({ id, edits }) =>
+                <Link className="block text-sm text-primary underline" key={id} href={{ pathname: "/review", query: { month, transaction: edits[0].row.id } }}>
+                  Review purpose or set a destination · {edits[0].row.rawDescription}
+                </Link>)}
               {relevant.some((proposal) => proposal.repayment) && <details className="text-sm">
-                <summary className="cursor-pointer">Dismiss incorrect repayment matches</summary>
+                <summary className="cursor-pointer">Dismiss incorrect transfer matches</summary>
                 {relevant.filter((proposal) => proposal.repayment).map((proposal) => (
                   <form action={dismissRepayment} key={proposal.id} className="mt-2 flex items-center gap-3">
                     <input type="hidden" name="month" value={month} /><input type="hidden" name="proposal" value={proposal.id} />
@@ -231,12 +238,26 @@ export default async function ReviewPage({ searchParams }: {
           </Card>
         )}
 
+        {!transaction && <Card id="transfers">
+          <CardHeader><CardTitle>Transfers</CardTitle>
+            <CardDescription>Use Transfer for moves between your accounts and for card repayments. Both sides stay outside Earned, Spent and Invested. Card purchases still count. For money from someone else, choose its purpose, such as income, reimbursement or split settlement.</CardDescription>
+          </CardHeader>
+          <CardContent className="text-sm">
+            <Link className="text-primary underline" href={{ pathname: "/transactions", query: { month, type: "transfer" } }}>View all transfer entries</Link>
+            {input?.transactions.filter((item) => item.type === "transfer" && !links.some((link) => link.cardId === item.id || link.bankId === item.id)).map((item) =>
+              <div key={item.id} className="mt-2 border-t pt-2">
+                <Link className="text-primary underline" href={{ pathname: "/review", query: { month, transaction: item.id } }}>
+                  {formatDateLabel(item.date)} · {item.account.name} · {item.displayName ?? item.rawDescription}
+                </Link> · {formatSignedCurrency(Number(item.amount) * (item.direction === "inflow" ? 1 : -1))} · Unlinked
+              </div>)}
+          </CardContent>
+        </Card>}
         {links.length > 0 && <Card>
-          <CardHeader><CardTitle>Linked repayments</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Linked transfers & repayments</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             {links.map((pair) => <form key={pair.id} action={unlinkRepayment} className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <input name="pair" type="hidden" value={pair.id} /><input name="month" type="hidden" value={month} />
-              <span>{pair.bank.account.name} ({formatDateLabel(pair.bank.date)}) → {pair.card.account.name} ({formatDateLabel(pair.card.date)}) · {formatCurrency(Number(pair.bank.amount))}</span>
+              <span>{pair.card.account.type === "credit_card" ? "Card repayment" : "Self-transfer"} · {pair.bank.account.name} ({formatDateLabel(pair.bank.date)}) → {pair.card.account.name} ({formatDateLabel(pair.card.date)}) · {formatCurrency(Number(pair.bank.amount))}</span>
               <Button type="submit" variant="outline" size="sm">Unlink and restore</Button>
             </form>)}
           </CardContent>

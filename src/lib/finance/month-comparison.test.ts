@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { Contribution } from "./contributions";
 import type { SourceEvidence } from "./import-coverage";
-import { compareMonths } from "./month-comparison";
+import { compareMonths, rankedGroups } from "./month-comparison";
 
 const bank: SourceEvidence = { id: "bank", name: "Bank", tracked: true, roles: ["earned"], status: "reviewed" };
 const side: SourceEvidence = { id: "side", name: "Side account", tracked: true, roles: ["earned"], status: "unreviewed" };
@@ -24,4 +24,18 @@ it("reconciles October and November, including an income group that disappeared"
   expect(same.omitted).toEqual(["Side account"]);
   expect(same.change).toBe(-3962595);
   expect(compareMonths(current, { sources: [], contributions: [] }, "earned", "recorded").available).toBe(false);
+});
+
+it("ranks groups by net impact while preserving refunds, bonuses and withdrawals", () => {
+  const rows: Contribution[] = [
+    income("Payroll", 500), income("Salary bonus", 80),
+    { ...income("Lunch", 300), category: "Food", metric: "spent" },
+    { ...income("Refund", -250), category: "Food", metric: "spent" },
+    { ...income("Rent", 100), category: "Housing", metric: "spent" },
+    { ...income("Zerodha", 150), metric: "invested" },
+    { ...income("Withdrawal", -25), destination: "Zerodha", metric: "invested" }
+  ];
+  expect(rankedGroups(rows, "earned")).toEqual([["Salary", 500], ["Bonus", 80]]);
+  expect(rankedGroups(rows, "spent")).toEqual([["Housing", 100], ["Food", 50]]);
+  expect(rankedGroups(rows, "invested")).toEqual([["Indian stocks · Zerodha", 125]]);
 });

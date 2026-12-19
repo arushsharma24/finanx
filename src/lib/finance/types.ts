@@ -29,8 +29,9 @@ export type NormalizedCandidateTransaction = {
 export type TransactionWithRelations = Omit<Transaction, "typeDecision" | "investmentDestination" | "isOneOff"> & Pick<Partial<Transaction>, "typeDecision" | "investmentDestination" | "isOneOff"> & {
   account: Account;
   category: Category | null;
+  splitSettlements?: TransactionWithRelations[];
   settledExpense?: (Pick<Transaction, "type" | "categoryId" | "isShared" | "personalShareAmount" | "excludeFromSpending">
-    & { account: Pick<Account, "type">; category?: Pick<Category, "name"> | null; merchantName?: string | null; isOneOff?: boolean }) | null;
+    & { date?: Date; account: Pick<Account, "type">; category?: Pick<Category, "name"> | null; merchantName?: string | null; isOneOff?: boolean }) | null;
 };
 
 export type SummaryInput = {
@@ -57,6 +58,8 @@ export type MonthlySummary = {
   splitSettlementTotal: number;
 };
 
+export type CategoryRef = { id: string; parentCategoryId?: string | null };
+
 export type CategorySpendRow = {
   categoryId: string;
   categoryName: string;
@@ -66,6 +69,7 @@ export type CategorySpendRow = {
   expectedAmount: number;
   hasExpected: boolean;
   difference: number;
+  children?: CategorySpendRow[];
 };
 
 export type MonthlyInsight = {

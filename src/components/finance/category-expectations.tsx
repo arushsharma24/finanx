@@ -10,12 +10,17 @@ export function CategoryExpectations({ rows, benchmarks, hasSpend, showAll = fal
   hasSpend: boolean;
   showAll?: boolean;
 }) {
-  const visible = rows.filter((row) => showAll || row.hasExpected || benchmarks.has(row.categoryId));
+  const relevant = (row: CategorySpendRow) => showAll || row.hasExpected || benchmarks.has(row.categoryId);
+  const visible = rows.flatMap((parent) => {
+    const details = parent.children?.filter(relevant) ?? [];
+    if (!details.length && !relevant(parent)) return [];
+    return [{ row: parent, nested: false }, ...details.map((row) => ({ row, nested: true }))];
+  });
   return (
     <Card>
       <CardHeader>
         <CardTitle>{showAll ? "Category breakdown" : "Expected vs actual"}</CardTitle>
-        <CardDescription>Targets apply to total recorded spending. Typical amounts exclude one-offs.</CardDescription>
+        <CardDescription>Parent totals include their subcategories. Each target applies to its own row. Typical amounts exclude one-offs.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 overflow-x-auto">
         {visible.length ? (
@@ -25,10 +30,10 @@ export function CategoryExpectations({ rows, benchmarks, hasSpend, showAll = fal
                 <th scope="col" className="px-2 text-right">Target</th><th scope="col" className="px-2 text-right">Over/under</th><th scope="col" className="text-right">Typical</th></tr>
             </thead>
             <tbody className="divide-y">
-              {visible.map((row) => {
+              {visible.map(({ row, nested }) => {
                 const median = benchmarks.get(row.categoryId);
-                return <tr key={row.categoryId}>
-                  <th scope="row" className="py-2 pr-2 text-left font-medium">{row.categoryName}</th>
+                return <tr key={row.categoryId} className={nested ? "text-muted-foreground" : "font-medium"}>
+                  <th scope="row" className={nested ? "py-1.5 pl-5 pr-2 text-left font-normal" : "py-2 pr-2 text-left font-semibold"}>{row.categoryName}</th>
                   <td className="px-2 text-right">{hasSpend ? formatCurrency(row.amount) : "—"}</td>
                   <td className="px-2 text-right">{row.hasExpected ? formatCurrency(row.expectedAmount) : "—"}</td>
                   <td className="px-2 text-right">{row.hasExpected && hasSpend ? formatSignedCurrency(row.difference) : "—"}</td>

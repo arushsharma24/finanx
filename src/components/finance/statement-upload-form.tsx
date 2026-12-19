@@ -39,7 +39,9 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
 }) {
   const router = useRouter();
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [defaultAccount, setDefaultAccount] = useState(initialAccountId);
+  const [override, setOverride] = useState<{ initial: string; id: string }>();
+  const defaultAccount = override?.initial === initialAccountId ? override.id : initialAccountId;
+  const setDefaultAccount = (id: string) => setOverride({ initial: initialAccountId, id });
   const [uploading, setUploading] = useState(false);
   const sequence = useRef(0);
   const batch = useRef<string | undefined>(undefined);
@@ -126,7 +128,7 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
           event.preventDefault();
           if (!uploading) void addFiles(Array.from(event.dataTransfer.files));
         }}>
-        <span className="text-sm font-medium">Drop statements here or choose files</span>
+        <span className="text-sm font-medium">Drop statements here or choose files{defaultAccount && ` for ${accounts.find(({ id }) => id === defaultAccount)?.name}`}</span>
         <Input accept=".csv,.xlsx,.xls,.pdf" multiple type="file" disabled={uploading} onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
@@ -135,6 +137,15 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
       </label>
       {entries.length > 0 && (
         <>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" disabled={!ready || uploading} onClick={() => void upload()}>
+              {uploading ? "Uploading statements…" : "Upload and review"}
+            </Button>
+            {uploaded > 0 && <Button type="button" variant="outline" disabled={uploading}
+              onClick={() => router.push((`/import?${new URLSearchParams({ batch: batch.current!, month })}`) as Route)}>
+              Review {uploaded} uploaded
+            </Button>}
+          </div>
           {entries.length > 1 && (
             <div className="flex max-w-lg items-end gap-2">
               <label className="min-w-0 flex-1 space-y-2 text-sm">
@@ -175,15 +186,6 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
               </li>
             ))}
           </ul>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" disabled={!ready || uploading} onClick={() => void upload()}>
-              {uploading ? "Uploading statements…" : "Upload and review"}
-            </Button>
-            {uploaded > 0 && <Button type="button" variant="outline" disabled={uploading}
-              onClick={() => router.push((`/import?${new URLSearchParams({ batch: batch.current!, month })}`) as Route)}>
-              Review {uploaded} uploaded
-            </Button>}
-          </div>
         </>
       )}
     </div>

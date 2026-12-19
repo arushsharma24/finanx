@@ -1,5 +1,8 @@
 import Link from "next/link";
 
+import { sources } from "@/lib/finance/destinations";
+import { createMonthPeriod } from "@/lib/finance/period";
+
 import { applyImportMappingAction, confirmBatchStatementsAction, confirmImportAction, setStatementRangeAction } from "@/app/actions";
 import { ImportMappingFields } from "@/components/finance/import-mapping-fields";
 import { ImportCoverage } from "@/components/finance/import-coverage";
@@ -69,6 +72,10 @@ export default async function ImportPage({
   const hasConfirmed = batchImports.some((statement) => statement.importStatus === "imported");
 
   const month = resolveImportMonth(params.month).selected;
+  const period = createMonthPeriod(month);
+  const brokerRows = await prisma.portfolioEntry.groupBy({
+    by: ["source"], where: { date: { gte: period.startDate, lte: period.endDate }, action: { not: "quote" } }, _count: true
+  });
   const metadata = parseImportMetadata(activeImport?.rawMetadata ?? null);
 
   const existingMatches = metadata?.previewRows?.filter((row) => row.duplicate).length ?? 0;
@@ -99,8 +106,7 @@ export default async function ImportPage({
   return (
     <AppShell pathname="/import">
       <div className="space-y-6">
-        <ImportCoverage requestedMonth={params.month} />
-        <Card>
+        <Card id="upload" className="scroll-mt-4">
           <CardHeader>
             <CardTitle>Statement upload</CardTitle>
             <CardDescription>Upload CSV, Excel, or a supported HDFC or ICICI credit-card PDF.</CardDescription>
@@ -115,6 +121,17 @@ export default async function ImportPage({
           </CardContent>
         </Card>
 
+        <ImportCoverage requestedMonth={params.month} />
+        <section className="rounded-lg border bg-card p-4 text-sm">
+          <h2 className="font-bold">Optional portfolio files · {period.label}</h2>
+          <p className="my-1 text-muted-foreground">Use these links for trades and NAVs. They update holdings only. Upload bank and card statements above.</p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            {Object.entries(sources).map(([source, label]) => <Link className="rounded-md border px-3 py-2 font-medium text-primary hover:bg-secondary"
+              key={source} href={{ pathname: "/portfolio", query: { month, source }, hash: "import" }}>
+              {label} · {brokerRows.find((row) => row.source === source)?._count ?? "Add file"}
+            </Link>)}
+          </div>
+        </section>
         {batchImports.length > 0 && (
           <Card id="batch-review" className="scroll-mt-4">
             <CardHeader>
@@ -177,6 +194,9 @@ export default async function ImportPage({
                     </p>
                   </div>
 
+                  {!!metadata.pdfParsers?.length && <p className="text-sm text-muted-foreground">
+                    PDF parser · {metadata.pdfParsers.join(" / ")}
+                  </p>}
                   {metadata.error ? (
                     <>
                       <p className="text-sm text-destructive">{metadata.error}</p>
@@ -206,6 +226,30 @@ export default async function ImportPage({
                     <div className="space-y-4">
                       {receipt}
                       {rangeEditor}
+                      {!!metadata.categoryHints?.length && <details className="space-y-2 rounded-md border p-4 text-sm">
+                        <summary className="cursor-pointer font-medium">Category suggestions from history ({metadata.categoryHints.length})</summary>
+                        <ul className="space-y-2">
+                          {metadata.categoryHints.map((hint, index) => <li key={index}>
+                            {hint.date} · {hint.description} · {hint.category}
+                            <span className="text-muted-foreground"> ({hint.count} confirmed)</span>
+                          </li>)}
+                        </ul>
+                      </details>}
+                      {!!metadata.refundHints?.length && <details className="space-y-2 rounded-md border p-4 text-sm">
+                        <summary className="cursor-pointer font-medium">Possible refunds ({metadata.refundHints.length})</summary>
+                        <p className="text-muted-foreground">Compare these credits with their possible original purchases before confirming.</p>
+                        <ul className="space-y-2">
+                          {metadata.refundHints.map((hint, index) => <li key={index}>
+                            <p>{hint.date} · {hint.credit} · ₹{hint.amount.toFixed(2)}</p>
+                            <ul className="pl-4 text-muted-foreground">
+                              {hint.matches.map((match, matchIndex) => <li key={matchIndex}>
+                                {match.date} · {match.purchase} ({match.evidence})
+                              </li>)}
+                              {hint.count > hint.matches.length && <li>{hint.count - hint.matches.length} more matches</li>}
+                            </ul>
+                          </li>)}
+                        </ul>
+                      </details>}
                       {activeImport.fileType !== "pdf" && (
                         <Link href={{ pathname: "/import", query: { importId: activeImport.id, mapping: "1", month, batch: batchId ?? activeImport.batchId ?? undefined }, hash: "import-workspace" }} className="inline-block text-sm text-primary underline">Change column mapping</Link>
                       )}

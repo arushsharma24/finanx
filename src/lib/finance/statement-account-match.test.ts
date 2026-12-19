@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { maskedStatementEndings, suggestStatementAccount, type StatementAccount } from "./statement-account-match";
+import { matchPdfIssuer, maskedStatementEndings, suggestStatementAccount, type StatementAccount } from "./statement-account-match";
 
 const accounts: StatementAccount[] = [
   { id: "rupay", name: "HDFC RuPay", institution: "HDFC", type: "credit_card", last4: "6914" },
@@ -22,4 +22,12 @@ it("leaves ambiguous statements and layouts unassigned and filters PDF accounts"
   expect(suggestStatementAccount("statement.csv", accounts, [], ["rupay", "bank"])).toBeUndefined();
   expect(suggestStatementAccount("statement.csv", accounts, [], ["bank"])?.accountId).toBe("bank");
   expect(suggestStatementAccount("statement.pdf", accounts, ["4321"], [])).toBeUndefined();
+});
+
+it("uses PDF issuer to narrow eligible cards without guessing among multiple cards", () => {
+  expect(matchPdfIssuer("HDFC Bank", accounts, [])?.accountId).toBe("rupay");
+  expect(matchPdfIssuer("ICICI Bank", accounts, [])).toBeUndefined();
+  expect(matchPdfIssuer("ICICI Bank", accounts, ["2003"])?.accountId).toBe("amazon");
+  expect(matchPdfIssuer("ICICI Bank", accounts, ["6914"])).toBeUndefined();
+  expect(matchPdfIssuer("ICICI Bank", accounts, ["2003", "7001"])).toBeUndefined();
 });

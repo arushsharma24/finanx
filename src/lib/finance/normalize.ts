@@ -3,7 +3,9 @@ import { AccountType, ConfidenceLevel, TransactionDirection, TransactionType } f
 import type { NormalizedCandidateTransaction } from "./types";
 
 const INVESTMENTS = /\b(?:sip|zerodha|groww|indmoney|mutual funds?|ppf|nps)\b/;
-const TRANSFERS = /\b(?:credit card (?:payment|bill)|cc payment|cc [a-z0-9]+ autopay|payment on cred|cred club|autopay thank you|payment thank you|self transfer|own account transfer|upi self)\b/;
+export const ownTransfer = /\b(?:self (?:transfer|trf)|(?:transfer|trf) (?:to |from )?self|own (?:account|a c) (?:transfer|trf)|upi self|to own account|from own account)\b/i;
+export const cardReceipt = /\b(?:autopay thank you|payment (?:received|thank you)|payment on cred|bill payment received)\b/i;
+const cardBill = /\b(?:credit card (?:payment|bill|repayment)|cc (?:payment|bill|repayment)|cc [a-z0-9]+ autopay|payment on cred|cred club|card bill payment)\b/i;
 const SPLIT_SETTLEMENT = /\b(?:splitwise|split settlement|split reimbursement)\b/;
 const REFUNDS = /\b(?:refund|chargeback|reversal|surcharge waiver)\b/;
 
@@ -32,7 +34,9 @@ export function detectTransactionType(input: {
   const description = normalizeDescription(input.description);
   const inflow = input.direction === TransactionDirection.inflow;
 
-  if (TRANSFERS.test(description) || (inflow && input.accountType === AccountType.credit_card && description === "bbps payment received")) {
+  const card = input.accountType === AccountType.credit_card;
+  if ((card && inflow && cardReceipt.test(description)) ||
+    (!card && (ownTransfer.test(description) || cardBill.test(description)) && !/\b(?:fee|charges?|gst)\b/.test(description))) {
     return TransactionType.transfer;
   }
   if (SPLIT_SETTLEMENT.test(description)) return TransactionType.split_settlement;
@@ -40,7 +44,7 @@ export function detectTransactionType(input: {
   if (input.accountType !== AccountType.credit_card && INVESTMENTS.test(description)) return TransactionType.investment;
   if (inflow && input.accountType === AccountType.credit_card) return TransactionType.unknown;
   if (inflow && /\b(?:reimbursement|expense claim)\b/.test(description)) return TransactionType.reimbursement;
-  if (inflow && /\bupi\b/.test(description) && !/\b(?:salary|payroll|interest)\b/.test(description)) return TransactionType.unknown;
+  if (inflow && /\bupi\b/.test(description) && !/\b(?:salary|payroll|interest|bonus)\b/.test(description)) return TransactionType.unknown;
   return inflow ? TransactionType.income : TransactionType.expense;
 }
 

@@ -34,7 +34,7 @@ export async function getRelatedTransactions(transaction: Transaction) {
     where: { id: { not: transaction.id }, OR: matches },
     select: {
       id: true, date: true, direction: true, amount: true, displayName: true, rawDescription: true, normalizedDescription: true,
-      account: { select: { name: true } }, category: { select: { name: true } }
+      account: { select: { name: true } }, category: { select: { name: true, parentCategory: { select: { name: true } } } }
     }
   });
 

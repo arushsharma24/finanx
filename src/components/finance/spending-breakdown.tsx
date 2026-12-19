@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Contribution } from "@/lib/finance/contributions";
 import { contributionGroup, type ContributionGroup } from "@/lib/finance/month-comparison";
 import type { CategorySpendRow } from "@/lib/finance/types";
@@ -24,17 +24,23 @@ export function SpendingBreakdown({ month, compare, group, categories, contribut
     }
   }
 
-  const rows = group === "default" ? categories
-    .filter((row) => row.cardAmount !== 0 || row.otherAmount !== 0)
-    .map((row) => ({ id: row.categoryId, label: row.categoryName, card: row.cardAmount, other: row.otherAmount, total: row.amount }))
+  const hasAmount = (row: CategorySpendRow) => row.cardAmount !== 0 || row.otherAmount !== 0;
+  const rows = group === "default" ? categories.flatMap((parent) => {
+    const details = parent.children?.filter(hasAmount) ?? [];
+    if (!details.length && !hasAmount(parent)) return [];
+    return [parent, ...details].map((row) => ({
+      id: row.categoryId, label: row.categoryName, card: row.cardAmount, other: row.otherAmount, total: row.amount, nested: row !== parent
+    }));
+  })
     : [...grouped].map(([label, amounts]) => ({
-      id: label, label, card: amounts.card / 100, other: amounts.other / 100, total: (amounts.card + amounts.other) / 100
+      id: label, label, card: amounts.card / 100, other: amounts.other / 100, total: (amounts.card + amounts.other) / 100, nested: false
     })).sort((a, b) => b.total - a.total);
 
   return (
     <Card id="where-it-went">
       <CardHeader>
         <CardTitle>Where it went</CardTitle>
+        {rows.some((row) => row.nested) && <CardDescription>Indented amounts are included in the parent total.</CardDescription>}
         <nav className="flex flex-wrap gap-4 text-sm text-primary" aria-label="Spending breakdown">
           {([["default", "Category"], ["merchant", "Merchant"], ["account", "Account"]] as const).map(([key, label]) => (
             <Link key={key} className="underline" aria-current={group === key ? "page" : undefined}
@@ -50,8 +56,9 @@ export function SpendingBreakdown({ month, compare, group, categories, contribut
                 <th scope="col" className="px-2 text-right">Card</th><th scope="col" className="px-2 text-right">Other / unknown</th><th scope="col" className="text-right">Total</th></tr>
             </thead>
             <tbody className="divide-y">
-              {rows.map(({ id, label, card, other, total }) => (
-                <tr key={id}><th scope="row" className="py-2 pr-2 text-left font-medium">{label}</th>
+              {rows.map(({ id, label, card, other, total, nested }) => (
+                <tr key={id} className={nested ? "text-muted-foreground" : "font-medium"}>
+                  <th scope="row" className={nested ? "py-1.5 pl-5 pr-2 text-left font-normal" : "py-2 pr-2 text-left font-semibold"}>{label}</th>
                   <td className="px-2 text-right">{formatCurrency(card)}</td><td className="px-2 text-right">{formatCurrency(other)}</td>
                   <td className="text-right">{formatCurrency(total)}</td></tr>
               ))}

@@ -1,5 +1,6 @@
 import { Prisma, type TransactionDirection, type TransactionType } from "@prisma/client";
 
+import { categoryLabel } from "./category-paths";
 import { formatMonthValue } from "./period";
 import type { SummaryInput } from "./types";
 
@@ -68,25 +69,47 @@ function effect(
   };
 }
 
+// Keep the bank ledger and coverage on posting dates. A cross-month credit
+// contributes only through the original expense, even in a multi-month view.
+function reportingTransactions(input: SummaryInput) {
+  const rows: SummaryInput["transactions"] = [];
+  for (const row of input.transactions) {
+    const month = formatMonthValue(row.date);
+    if (row.type === "split_settlement" && row.direction === "inflow" && row.settledExpense?.type === "expense"
+      && row.settledExpense.date && formatMonthValue(row.settledExpense.date) !== month) continue;
+    rows.push(row);
+    if (row.type !== "expense") continue;
+    for (const credit of row.splitSettlements ?? []) {
+      if (formatMonthValue(credit.date) !== month) rows.push({ ...credit, settledExpense: row });
+    }
+  }
+  return rows;
+}
+
 export function computeContributions(input: SummaryInput): Contribution[] {
-  const transactions = input.transactions.map((row): Contribution => {
+  const transactions = reportingTransactions(input).map((row): Contribution => {
     const original = row.type === "split_settlement" && row.settledExpense?.type === "expense" ? row.settledExpense : null;
+    const month = formatMonthValue(row.direction === "inflow" && original?.date ? original.date : row.date);
     const share = row.personalShareAmount != null ? toPaise(row.personalShareAmount) : undefined;
     const amount = toPaise(row.amount);
+    const impact = effect(row.type, row.direction, amount, {
+      excluded: row.excludeFromSpending, share,
+      represented: !!original && (original.excludeFromSpending || original.personalShareAmount != null)
+    });
+    if (impact.paise && original?.date && month !== formatMonthValue(row.date)) {
+      impact.reason = "Split settlement applied to the " + month + " expense";
+    }
     return {
-      source: "transaction", id: row.id, date: row.date, month: formatMonthValue(row.date),
+      source: "transaction", id: row.id, date: row.date, month,
       label: row.displayName ?? row.rawDescription, description: row.rawDescription, receiptId: row.sourceFileId,
       accountId: row.accountId, account: row.account.name, card: (original?.account.type ?? row.account.type) === "credit_card",
       categoryId: original ? original.categoryId : row.categoryId,
-      category: original ? original.category?.name : row.category?.name,
+      category: categoryLabel(original ? original.category : row.category),
       merchant: original ? original.merchantName : row.merchantName,
       destination: row.investmentDestination,
       oneOff: row.type === "expense" ? row.isOneOff : original?.isOneOff,
       type: row.type, originalPaise: amount, direction: row.direction, decision: row.typeDecision,
-      ...effect(row.type, row.direction, amount, {
-        excluded: row.excludeFromSpending, share,
-        represented: !!original && (original.excludeFromSpending || original.personalShareAmount != null)
-      })
+      ...impact
     };
   });
   const summary = input.monthlyAdjustments.filter((row) => row.view === "summary").map((row): Contribution => {

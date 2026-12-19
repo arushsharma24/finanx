@@ -26,12 +26,16 @@ import {
 import { applyCategorizationRules, createMonthPeriod, normalizeCandidateTransaction } from "@/lib/finance";
 import { headlineMetrics, validTypeForDirection } from "@/lib/finance/contributions";
 import { categorizationQueueWhere } from "@/lib/finance/categorization-queue";
+import { categoryOptions } from "@/lib/finance/category-paths";
+import { confirmedCategoryHistory } from "@/lib/finance/category-context";
+import { scopedPayee } from "@/lib/finance/scoped-type-rules";
+import { statementRefundHints } from "@/lib/finance/refund-candidates";
 import { reconcileStatement, statementRange } from "@/lib/finance/reconciliation";
 import { findScopedTypeRule } from "@/lib/finance/scoped-type-rules";
 import { resolveImportMonth } from "@/lib/finance/import-coverage";
 import { prisma } from "@/lib/prisma";
 import { accountsWithSavedImportLayout, getAccountImportMapping } from "@/lib/finance/account-import-mapping";
-import { maskedStatementEndings, maxStatementBytes, statementFileType, suggestStatementAccount } from "@/lib/finance/statement-account-match";
+import { matchPdfIssuer, maskedStatementEndings, maxStatementBytes, statementFileType, suggestStatementAccount } from "@/lib/finance/statement-account-match";
 
 function formString(formData: FormData, key: string) {
   const value = formData.get(key);
@@ -45,6 +49,14 @@ function formNumber(formData: FormData, key: string) {
 
 function formBoolean(formData: FormData, key: string) {
   return formData.get(key) === "on";
+}
+
+async function activeCategoryId(formData: FormData, key = "categoryId", existing?: string | null) {
+  const id = formString(formData, key);
+  if (id && id !== existing && !await prisma.category.findUnique({ where: { id, active: true }, select: { id: true } })) {
+    throw new Error("This category is no longer available. Refresh and choose an active category.");
+  }
+  return id;
 }
 
 function importWorkspacePath(importId: string, formData: FormData) {
@@ -90,7 +102,7 @@ export async function createTransactionAction(formData: FormData) {
       normalizedDescription: normalized.normalizedDescription,
       type: (selectedType || normalized.type) as TransactionType,
       typeDecision: selectedType ? "manual" : null,
-      categoryId: formString(formData, "categoryId") || null,
+      categoryId: await activeCategoryId(formData) || null,
       confidence: ConfidenceLevel.manual,
       isShared: formBoolean(formData, "isShared"),
       personalShareAmount: formBoolean(formData, "isShared") ? (formString(formData, "personalShareAmount") ? formNumber(formData, "personalShareAmount") : null) : null,
@@ -128,7 +140,7 @@ export async function updateTransactionAction(formData: FormData) {
     amount !== Number(stored.amount) || date.getTime() !== stored.date.getTime() || formString(formData, "accountId") !== stored.accountId)) {
     redirect(`/review?month=${stored.date.toISOString().slice(0, 7)}&transaction=${id}`);
   }
-  const categoryId = formString(formData, "categoryId") || null;
+  const categoryId = await activeCategoryId(formData, "categoryId", stored.categoryId) || null;
   const selectedExpense = formString(formData, "settledExpenseId");
   const settledExpense = type === TransactionType.split_settlement && selectedExpense && selectedExpense !== id
     ? await prisma.transaction.findFirst({ where: { id: selectedExpense, type: TransactionType.expense }, select: { id: true } })
@@ -147,9 +159,11 @@ export async function updateTransactionAction(formData: FormData) {
       merchantName: normalized?.merchantName,
       type,
       typeDecision: type !== stored.type || direction !== stored.direction ? "manual" : undefined,
-      investmentDestination: type !== stored.type && type !== "investment" ? null : undefined,
+      investmentDestination: type !== "investment" ? null
+        : formData.has("destination") ? formString(formData, "destination").slice(0, 120) || null : undefined,
       settledExpenseId: settledExpense?.id ?? null,
       categoryId,
+      subcategory: categoryId !== stored.categoryId ? null : undefined,
       isShared: formBoolean(formData, "isShared"),
       personalShareAmount: formBoolean(formData, "isShared") ? (formString(formData, "personalShareAmount") ? formNumber(formData, "personalShareAmount") : null) : null,
       excludeFromSpending: formBoolean(formData, "excludeFromSpending"),
@@ -181,7 +195,8 @@ export async function bulkUpdateTransactionsAction(formData: FormData) {
   const data: Record<string, unknown> = {};
 
   if (action === "setCategory") {
-    data.categoryId = formString(formData, "bulkCategoryId") || null;
+    data.categoryId = await activeCategoryId(formData, "bulkCategoryId") || null;
+    data.subcategory = null;
     data.confidence = ConfidenceLevel.manual;
   }
 
@@ -230,7 +245,7 @@ export async function createSharedAdjustmentAction(formData: FormData) {
     data: {
       monthStart: start,
       monthEnd: end,
-      categoryId: formString(formData, "categoryId") || null,
+      categoryId: await activeCategoryId(formData) || null,
       description: formString(formData, "description"),
       amount: formNumber(formData, "amount"),
       adjustmentType: formString(formData, "adjustmentType") as "reduce_expense" | "increase_expense",
@@ -287,19 +302,28 @@ export async function updateAccountAction(formData: FormData) {
 }
 
 export async function createCategoryAction(formData: FormData) {
-  await prisma.category.create({
-    data: {
-      name: formString(formData, "name"),
-      parentCategoryId: formString(formData, "parentCategoryId") || null,
-      expectedMonthlyAmount: formString(formData, "expectedMonthlyAmount")
-        ? formNumber(formData, "expectedMonthlyAmount")
-        : null,
-      color: formString(formData, "color") || null,
-      icon: formString(formData, "icon") || null
-    }
+  const name = formString(formData, "name");
+  const parentCategoryId = formString(formData, "parentCategoryId") || null;
+  const expected = formString(formData, "expectedMonthlyAmount");
+  if (expected && !/^\d{1,12}(?:\.\d{1,2})?$/.test(expected)) redirect("/categories?issue=target");
+  if (!name || name.includes("›") || name.toUpperCase() === "REVIEW") redirect("/categories?issue=name");
+  const created = await prisma.$transaction(async (db) => {
+    if (parentCategoryId && !await db.category.findFirst({ where: { id: parentCategoryId, active: true, parentCategoryId: null } })) return false;
+    const siblings = await db.category.findMany({ where: { parentCategoryId }, select: { name: true } });
+    if (siblings.some((item) => item.name.toLowerCase() === name.toLowerCase())) return false;
+    await db.category.create({
+      data: {
+        name, parentCategoryId,
+        expectedMonthlyAmount: expected || null,
+        color: formString(formData, "color") || null,
+        icon: formString(formData, "icon") || null
+      }
+    });
+    return true;
   });
-
+  if (!created) redirect("/categories?issue=name");
   revalidateCorePages();
+  revalidatePath("/settings/playground");
   redirect("/categories");
 }
 
@@ -311,8 +335,7 @@ export async function createRuleAction(formData: FormData) {
       matchType: formString(formData, "matchType") as MatchType,
       accountId: formString(formData, "accountId") || null,
       merchantName: formString(formData, "merchantName") || null,
-      categoryId: formString(formData, "categoryId"),
-      subcategory: formString(formData, "subcategory") || null,
+      categoryId: await activeCategoryId(formData),
       transactionType: (formString(formData, "transactionType") || null) as TransactionType | null,
       priority: formNumber(formData, "priority") || 100,
       active: !formBoolean(formData, "inactive"),
@@ -322,6 +345,19 @@ export async function createRuleAction(formData: FormData) {
 
   revalidateCorePages();
   redirect("/rules");
+}
+
+export async function resumeExpenseRuleAction(formData: FormData) {
+  const categoryId = await activeCategoryId(formData);
+  if (!categoryId) return;
+  await prisma.categorizationRule.updateMany({
+    where: {
+      id: formString(formData, "id"), active: false, category: { active: false },
+      transactionType: TransactionType.expense
+    },
+    data: { categoryId, subcategory: null, active: true }
+  });
+  revalidateCorePages();
 }
 
 export async function deleteRuleAction(formData: FormData) {
@@ -341,7 +377,7 @@ async function readStatement(file: File, fileType: NonNullable<ReturnType<typeof
       const { readCreditCardPdf } = await import("@/lib/finance/credit-card-pdf");
       const parsed = await readCreditCardPdf(await file.arrayBuffer());
       if (parsed) {
-        metadata = { headers: ["Date", "Description", "Amount", "Direction"], rows: parsed.rows, sourceSkipped: parsed.skipped, sourceIssues: parsed.issues };
+        metadata = { headers: ["Date", "Description", "Amount", "Direction"], rows: parsed.rows, sourceSkipped: parsed.skipped, sourceIssues: parsed.issues, pdfParsers: parsed.parsers };
         endings = parsed.endings;
         if (!parsed.rows.length) metadata.error = "No readable transactions were extracted from this PDF. Try a CSV or Excel export.";
       } else {
@@ -381,7 +417,8 @@ export async function suggestStatementAccountAction(formData: FormData) {
   const layouts = fileType !== "pdf" && !metadata.error && metadata.detectedMapping?.date
     ? await accountsWithSavedImportLayout(accounts.map(({ id }) => id), fileType, metadata.headers)
     : [];
-  return suggestStatementAccount(file.name, accounts, endings, layouts);
+  return suggestStatementAccount(file.name, accounts, endings, layouts) ??
+    (metadata.pdfParsers?.length === 1 ? matchPdfIssuer(metadata.pdfParsers[0], accounts, endings) : undefined);
 }
 
 export async function uploadBatchStatementAction(formData: FormData) {
@@ -440,11 +477,11 @@ async function importPreviewData(metadata: ImportMetadata, mapping: ImportColumn
   const range = statementRange(start, end) ?? undefined;
   const [rules, scopedRules, existingTransactions, observations] = await Promise.all([
     prisma.categorizationRule.findMany({
-      where: { active: true },
+      where: { active: true, category: { active: true } },
       orderBy: { priority: "asc" }
     }),
     prisma.scopedTypeRule.findMany({ where: { accountId: account.id } }),
-    prisma.transaction.findMany({ where: { accountId: account.id }, select: ledgerEvidence, orderBy: ledgerOrder }),
+    prisma.transaction.findMany({ where: { accountId: account.id }, select: { ...ledgerEvidence, type: true }, orderBy: ledgerOrder }),
     prisma.statementRowObservation.findMany({ where: { accountId: account.id } })
   ]);
 
@@ -461,12 +498,28 @@ async function importPreviewData(metadata: ImportMetadata, mapping: ImportColumn
   });
 
   const reconciliation = reconcileStatement(previewRows, existingTransactions, range, {}, observations);
+  const newRows = previewRows.filter((_, index) => reconciliation.rows[index].status === "new");
+  const refundHints = statementRefundHints(newRows, existingTransactions);
+  const needsCategory = newRows.filter(row => row.type === "expense" && row.direction === "outflow" && !row.categoryId);
+  const categoryHints = [];
+  if (needsCategory.length) {
+    const options = categoryOptions(await prisma.category.findMany({
+      where: { active: true }, select: { id: true, name: true, parentCategoryId: true }
+    }));
+    const history = await confirmedCategoryHistory(account.id, new Map(options.map(({ id, name }) => [id, name])));
+    for (const row of needsCategory) {
+      const payee = scopedPayee(row.normalizedDescription);
+      const categories = payee ? history.get(payee) : undefined;
+      if (categories?.length !== 1) continue;
+      categoryHints.push({ date: row.date.slice(0, 10), description: row.rawDescription, ...categories[0] });
+    }
+  }
   return {
     importStatus: ImportStatus.parsed,
     errorCount: rowIssues.length + (metadata.sourceSkipped ?? 0),
     parsedTransactionCount: previewRows.length,
     duplicateCount: reconciliation.rows.filter((row) => row.status === "matched").length,
-    rawMetadata: serializeImportMetadata({ ...metadata, appliedMapping: mapping, previewRows: previewRows.map((row, index) => ({ ...row, duplicate: reconciliation.rows[index].status === "matched" })), rowIssues, reconciliation })
+    rawMetadata: serializeImportMetadata({ ...metadata, appliedMapping: mapping, previewRows: previewRows.map((row, index) => ({ ...row, duplicate: reconciliation.rows[index].status === "matched" })), rowIssues, reconciliation, refundHints, categoryHints })
   };
 }
 
@@ -630,12 +683,13 @@ export async function skipQueueTransactionAction(formData: FormData) {
 
 export async function categorizeTransactionAction(formData: FormData) {
   const transactionId = formString(formData, "transactionId");
-  const categoryId = formString(formData, "categoryId");
+  const categoryId = await activeCategoryId(formData);
 
   await prisma.transaction.update({
     where: { id: transactionId },
     data: {
       categoryId: categoryId || null,
+      subcategory: null,
       confidence: ConfidenceLevel.manual
     }
   });
@@ -650,7 +704,7 @@ export async function createRuleFromDecisionAction(formData: FormData) {
     where: { id: transactionId }
   });
 
-  if (!transaction || !transaction.categoryId) {
+  if (!transaction?.categoryId || !await prisma.category.findFirst({ where: { id: transaction.categoryId, active: true } })) {
     redirect("/categorize");
   }
 
@@ -684,7 +738,7 @@ export async function recategorizeUncategorizedAction(formData: FormData) {
   }
 
   const rules = await prisma.categorizationRule.findMany({
-    where: { active: true },
+    where: { active: true, category: { active: true } },
     orderBy: { priority: "asc" }
   });
 

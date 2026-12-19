@@ -1,9 +1,13 @@
+import { categoryLabel } from "@/lib/finance/category-paths";
+import { loadLedger } from "./load-ledger";
+import { DestinationField, DestinationOptions } from "@/components/finance/investment-destination";
+import { SettlementLink } from "./settlement-link";
+import { EntryForms } from "./entry-forms";
 import Link from "next/link";
 
-import { createSharedAdjustmentAction, createTransactionAction, updateTransactionAction } from "@/app/actions";
+import { updateTransactionAction } from "@/app/actions";
 import { MetricTransactions } from "@/components/finance/metric-transactions";
-import { headlineMetrics } from "@/lib/finance/contributions";
-import { resolveImportMonth } from "@/lib/finance/import-coverage";
+import { headlineMetrics, toPaise } from "@/lib/finance/contributions";
 import { OneOffButton } from "@/components/finance/one-off-button";
 import { TransactionBulkTable } from "@/components/finance/transaction-bulk-table";
 import { ledgerGroups, TransactionTotals } from "@/components/finance/transaction-totals";
@@ -13,10 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { getLedgerMerchants } from "@/lib/finance/queries";
-import { prisma } from "@/lib/prisma";
 import { formatCurrency, toTitleCase } from "@/lib/utils";
-import { createMonthPeriod, getMonthOptions, getReferenceData, getTransactionList } from "@/lib/finance";
 
 const transactionTypes = ["expense", "income", "investment", "transfer", "reimbursement", "split_settlement", "refund", "adjustment", "unknown"];
 
@@ -28,48 +29,10 @@ export default async function TransactionsPage({ searchParams }: {
   );
   const metric = headlineMetrics.find((value) => value === params.metric);
   if (metric) return <MetricTransactions metric={metric} params={params} />;
-  const statementId = params.statement || undefined;
-  const [monthOptions, statement] = await Promise.all([
-    getMonthOptions(),
-    statementId ? prisma.statementImport.findUnique({ where: { id: statementId }, select: { id: true, filename: true, batchId: true } }) : null
-  ]);
-  const month = typeof params.month === "string" && /^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(params.month)
-    ? params.month : monthOptions[0].value;
-  const ledgerMonth = params.month === "all" ? "all" : month;
-  if (!monthOptions.some((option) => option.value === month)) monthOptions.unshift({ value: month, label: createMonthPeriod(month).label });
-  const [{ accounts, categories }, { transactions }, merchants] = await Promise.all([
-    getReferenceData(),
-    getTransactionList({
-      month,
-      allDates: ledgerMonth === "all",
-      start: params.start,
-      end: params.end,
-      minAmount: params.minAmount,
-      maxAmount: params.maxAmount,
-      direction: params.direction,
-      sourceFileId: statementId,
-      accountId: params.accountId,
-      categoryId: params.categoryId,
-      merchant: params.merchant,
-      type: params.type,
-      uncategorizedOnly: params.uncategorized === "1",
-      sharedOnly: params.shared === "1",
-      search: params.search
-    }),
-    getLedgerMerchants()
-  ]);
-  const filters = Object.fromEntries(
-    Object.entries(params).filter((entry): entry is [string, string] => entry[0] !== "edit" && entry[0] !== "from" && typeof entry[1] === "string")
-  );
-  const ledgerQuery = new URLSearchParams({ ...filters, month: ledgerMonth }).toString();
-  const editTransaction = transactions.find((transaction) => transaction.id === params.edit) ?? null;
-  const fromQueue = params.from === "queue";
-  const reviewMonth = resolveImportMonth(month).selected;
-  const expenses = editTransaction ? await prisma.transaction.findMany({
-    where: { type: "expense", id: { not: editTransaction.id } },
-    select: { id: true, date: true, displayName: true, rawDescription: true, amount: true, account: { select: { name: true } } },
-    orderBy: [{ date: "desc" }, { id: "asc" }]
-  }) : [];
+  const {
+    accounts, categories, merchants, monthOptions, statementId, statement, month, ledgerMonth,
+    reviewMonth, filters, ledgerQuery, categoryId, transactions, totals, page, pages, editTransaction, fromQueue, expenses, archivedFilter
+  } = await loadLedger(params);
 
   return (
     <AppShell pathname="/transactions">
@@ -112,8 +75,10 @@ export default async function TransactionsPage({ searchParams }: {
                   </option>
                 ))}
               </Select>
-              <Select aria-label="Filter by category" defaultValue={params.categoryId ?? ""} name="categoryId">
+              <Select aria-label="Filter by category" defaultValue={categoryId ?? ""} name="categoryId">
                 <option value="">All categories</option>
+                <option value="uncategorized">Uncategorized</option>
+                {archivedFilter && <option value={categoryId}>{archivedFilter.name} (archived)</option>}
                 {categories.map((category) => (
                   <option key={category.id} value={category.id}>
                     {category.name}
@@ -154,8 +119,8 @@ export default async function TransactionsPage({ searchParams }: {
                 </Select>
               </label>
               <label className="flex items-center gap-2 py-2 text-sm font-medium">
-                <input defaultChecked={params.uncategorized === "1"} name="uncategorized" type="checkbox" value="1" />
-                Uncategorized
+                <input defaultChecked={params.uncertain === "1"} name="uncertain" type="checkbox" value="1" />
+                Low or medium confidence
               </label>
               <label className="flex items-center gap-2 py-2 text-sm font-medium">
                 <input defaultChecked={params.shared === "1"} name="shared" type="checkbox" value="1" />
@@ -163,13 +128,13 @@ export default async function TransactionsPage({ searchParams }: {
               </label>
               <div className="flex items-center gap-4 sm:col-span-full">
                 <Button type="submit">Apply filters</Button>
-                <Link className="text-sm font-medium text-primary underline" href={{ pathname: "/transactions", query: { month, statement: statementId } }}>Reset filters</Link>
+                <Link className="text-sm font-medium text-primary underline" href={{ pathname: "/transactions", query: { month: ledgerMonth, statement: statementId } }}>Reset filters</Link>
               </div>
             </form>
           </CardContent>
         </Card>
 
-        <TransactionTotals transactions={transactions} group={params.group ?? ""} />
+        <TransactionTotals transactions={totals} group={params.group ?? ""} />
 
         {editTransaction ? (
           <Card id="edit-transaction" className="scroll-mt-4">
@@ -180,7 +145,7 @@ export default async function TransactionsPage({ searchParams }: {
                 <Link className="self-start text-sm font-medium text-primary underline" href={`/transactions/investments/${editTransaction.id}`}>Fund details</Link>}
               {(editTransaction.isOneOff || (editTransaction.type === "expense" && editTransaction.direction === "outflow" && !editTransaction.excludeFromSpending)) &&
                 <OneOffButton id={editTransaction.id} marked={editTransaction.isOneOff} />}
-              <CardDescription>For a received split repayment, choose Split settlement. Link the original expense to apply its card or other source and category.</CardDescription>
+              <CardDescription>If someone paid you back, choose Split Settlement and link the original expense. The credit stays on its bank date and reduces spending in the expense month. A personal share already recorded on that expense prevents a second deduction.</CardDescription>
             </CardHeader>
             <CardContent>
               <form key={editTransaction.id} action={updateTransactionAction} className="grid gap-3 md:grid-cols-2">
@@ -245,17 +210,19 @@ export default async function TransactionsPage({ searchParams }: {
                     ))}
                   </Select>
                 </label>
-                <label className="space-y-2 md:col-span-2">
-                  <span className="text-sm font-medium">Original expense for a split settlement</span>
-                  <Select name="settledExpenseId" defaultValue={editTransaction.settledExpenseId ?? ""}>
-                    <option value="">No linked expense</option>
-                    {expenses.map((expense) => (
-                      <option key={expense.id} value={expense.id}>
-                        {expense.date.toISOString().slice(0, 10)} · {expense.account.name} · {expense.displayName ?? expense.rawDescription} · {formatCurrency(Number(expense.amount))}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
+                {editTransaction.type === "investment" && <>
+                  <DestinationOptions />
+                  <DestinationField value={editTransaction.investmentDestination} />
+                </>}
+                <SettlementLink selected={editTransaction.settledExpenseId ?? ""} expenses={expenses.map((expense) => ({
+                  id: expense.id,
+                  label: [expense.date.toISOString().slice(0, 10), expense.account.name, expense.displayName ?? expense.rawDescription,
+                    formatCurrency(Number(expense.amount))].join(" · "),
+                  category: categoryLabel(expense.category) ?? "Uncategorized",
+                  month: expense.date.toISOString().slice(0, 7),
+                  alreadyAdjusted: expense.excludeFromSpending || expense.personalShareAmount != null,
+                  remainingPaise: expense.splitSettlements.reduce((total, credit) => total - toPaise(credit.amount), toPaise(expense.amount))
+                }))} />
                 <label className="flex items-center gap-2 py-2 text-sm font-medium">
                   <input defaultChecked={editTransaction.isShared} name="isShared" type="checkbox" />
                   Shared expense
@@ -300,11 +267,22 @@ export default async function TransactionsPage({ searchParams }: {
             )}
           </CardHeader>
           <CardContent>
+            {pages > 1 && (
+              <nav aria-label="Transaction pages" className="mb-4 flex flex-wrap items-center gap-4 text-sm">
+                <span>Page {page} of {pages} · Select all applies to this page</span>
+                {[page - 1, page + 1].filter((target) => target > 0 && target <= pages).map((target) => (
+                  <Link key={target} className="text-primary underline"
+                    href={{ pathname: "/transactions", query: { ...filters, month: ledgerMonth, page: target }, hash: "transaction-ledger" }}>
+                    {target < page ? "Previous" : "Next"}
+                  </Link>
+                ))}
+              </nav>
+            )}
             <TransactionBulkTable
-              categories={categories.map((category) => ({ id: category.id, name: category.name }))}
+              categories={categories}
               month={ledgerMonth}
               filters={filters}
-              key={ledgerQuery}
+              key={ledgerQuery + transactions.map(({ id }) => id).join(",")}
               transactions={transactions.map((transaction) => ({
                 id: transaction.id,
                 date: transaction.date,
@@ -313,7 +291,7 @@ export default async function TransactionsPage({ searchParams }: {
                 direction: transaction.direction,
                 description: transaction.displayName ?? transaction.rawDescription,
                 accountName: transaction.account.name,
-                categoryName: transaction.category?.name ?? null,
+                categoryName: categoryLabel(transaction.category) ?? null,
                 confidence: transaction.confidence,
                 isShared: transaction.isShared,
                 excludeFromSpending: transaction.excludeFromSpending
@@ -322,143 +300,7 @@ export default async function TransactionsPage({ searchParams }: {
           </CardContent>
         </Card>
 
-        <div className="grid items-start gap-6 xl:grid-cols-[1.35fr_1fr]">
-          <Card>
-            <CardHeader>
-              <CardTitle>Manual transaction entry</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form action={createTransactionAction} className="grid gap-3 md:grid-cols-2">
-                <input name="month" type="hidden" value={month} />
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Date</span>
-                  <Input defaultValue={month ? `${month}-01` : ""} name="date" required type="date" />
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Account</span>
-                  <Select name="accountId" required defaultValue="">
-                    <option value="" disabled>Select account</option>
-                    {accounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Amount</span>
-                  <Input min="0" name="amount" step="0.01" required type="number" />
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Direction</span>
-                  <Select name="direction">
-                    <option value="outflow">Outflow</option>
-                    <option value="inflow">Inflow</option>
-                  </Select>
-                </label>
-                <div className="md:col-span-2">
-                  <label className="block min-w-0 space-y-1 text-sm font-medium">
-                    <span>Merchant or description</span>
-                    <Input name="rawDescription" required />
-                  </label>
-                </div>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Type</span>
-                  <Select name="type">
-                    {transactionTypes.map((type) => (
-                      <option key={type} value={type}>
-                        {toTitleCase(type)}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Category</span>
-                  <Select defaultValue="" name="categoryId">
-                    <option value="">No category yet</option>
-                    {categories.map((category) => (
-                      <option key={category.id} value={category.id}>
-                        {category.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <details className="border-t py-3 md:col-span-2">
-                  <summary className="cursor-pointer text-sm font-semibold text-primary">Shared expense, spending exclusions, and notes</summary>
-                  <div className="mt-3 grid gap-3 md:grid-cols-2">
-                    <label className="flex items-center gap-2 py-2 text-sm font-medium">
-                      <input name="isShared" type="checkbox" />
-                      Shared expense
-                    </label>
-                    <label className="block min-w-0 space-y-1 text-sm font-medium">
-                      <span>Personal share</span>
-                      <Input min="0" name="personalShareAmount" step="0.01" type="number" />
-                    </label>
-                    <label className="flex items-center gap-2 py-2 text-sm font-medium">
-                      <input name="excludeFromSpending" type="checkbox" />
-                      Exclude from spending
-                    </label>
-                    <label className="block min-w-0 space-y-1 text-sm font-medium">
-                      <span>Exclusion reason</span>
-                      <Input name="excludeReason" />
-                    </label>
-                    <div className="md:col-span-2">
-                      <label className="block min-w-0 space-y-1 text-sm font-medium">
-                        <span>Notes</span>
-                        <Textarea name="notes" />
-                      </label>
-                    </div>
-                  </div>
-                </details>
-                <Button className="justify-self-start md:col-span-2" type="submit">
-                  Save transaction
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Shared adjustment</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form action={createSharedAdjustmentAction} className="grid gap-3">
-                <input name="month" type="hidden" value={month} />
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Adjustment description</span>
-                  <Input name="description" placeholder="Adjustment note" />
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Category</span>
-                  <Select defaultValue="" name="categoryId">
-                    <option value="">Select category</option>
-                    {categories.map((category) => (
-                      <option key={category.id} value={category.id}>
-                        {category.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Amount</span>
-                  <Input min="0" name="amount" step="0.01" required type="number" />
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Adjustment type</span>
-                  <Select name="adjustmentType">
-                    <option value="reduce_expense">Repayment received, reduce expense</option>
-                    <option value="increase_expense">Repayment sent, increase expense</option>
-                  </Select>
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Notes</span>
-                  <Textarea name="notes" />
-                </label>
-                <Button className="justify-self-start" type="submit">Save shared adjustment</Button>
-              </form>
-            </CardContent>
-          </Card>
-        </div>
+        <EntryForms month={month} accounts={accounts} categories={categories} transactionTypes={transactionTypes} />
       </div>
     </AppShell>
   );

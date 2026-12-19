@@ -25,7 +25,7 @@ export default async function MonthlyReportPage({
   ]);
   const snapshot = await getPeriodFinanceSnapshot(month, input);
   const totals = summarizeDashboard(rows);
-  const patterns = await getSpendingPatterns(rows[0], snapshot.categories.map(({ id }) => id));
+  const patterns = await getSpendingPatterns(rows[0], snapshot.categories);
 
   return (
     <AppShell pathname="/reports/monthly">

@@ -77,6 +77,7 @@ export function TransactionBulkTable({
             <tr>
               <th className="px-4 py-3 text-left">
                 <input
+                  aria-label="Select all transactions on this page"
                   checked={allSelected}
                   onChange={() =>
                     setSelectedIds(allSelected ? [] : transactions.map((transaction) => transaction.id))
@@ -98,6 +99,7 @@ export function TransactionBulkTable({
               <tr key={transaction.id}>
                 <td className="px-4 py-3 align-top">
                   <input
+                    aria-label={`Select ${transaction.description}`}
                     checked={selectedIds.includes(transaction.id)}
                     onChange={() =>
                       setSelectedIds((current) =>

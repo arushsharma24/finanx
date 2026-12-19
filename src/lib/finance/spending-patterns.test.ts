@@ -43,3 +43,16 @@ it("uses a linked one-off split settlement in the net one-off impact", () => {
   const result = spendingPatterns(month("2026-11", [expense(10000, "food", true), settlement]), [], []);
   expect(result).toMatchObject({ actual: 8000, oneOff: 8000, recurring: 0 });
 });
+
+it("computes parent medians from monthly net totals, including direct spending and excluding one-offs", () => {
+  const categories = [{ id: "food" }, { id: "friends", parentCategoryId: "food" }, { id: "family", parentCategoryId: "food" }];
+  const prior = [
+    month("2026-07", [expense(1000), expense(3000, "friends"), expense(6000, "family")]),
+    month("2026-08", [expense(1000), expense(1000, "friends"), expense(5000, "family"), expense(4000, "friends", true)]),
+    month("2026-09", [expense(1000), expense(5000, "friends"), expense(-1000, "friends"), expense(1000, "family")])
+  ];
+  const result = spendingPatterns(month("2026-10", [expense(1000)]), prior, categories);
+  expect(result.categoryBenchmarks.get("food")).toBe(7000);
+  expect(result.categoryBenchmarks.get("friends")).toBe(3000);
+  expect(result.categoryBenchmarks.get("family")).toBe(5000);
+});

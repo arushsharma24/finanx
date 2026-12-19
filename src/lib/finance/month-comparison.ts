@@ -1,4 +1,5 @@
 import type { Contribution, HeadlineMetric } from "./contributions";
+import { investmentGroup } from "./destinations";
 import type { SourceEvidence } from "./import-coverage";
 import { createMonthPeriod, formatMonthValue } from "./period";
 
@@ -15,11 +16,23 @@ export function contributionGroup(row: Contribution, metric: HeadlineMetric, gro
   if (group === "account") return row.account ?? "Manual adjustments";
   if (group === "merchant") return row.merchant ?? "Unknown merchant";
   if (metric === "spent") return row.category ?? (row.source === "summary" ? "Summary adjustment" : "Uncategorized");
-  if (metric === "invested") return row.destination ?? "Unknown destination";
-  const description = row.description ?? row.label;
+  const description = [row.label, row.description].join(" ");
+  if (metric === "invested") return investmentGroup(row.destination, description);
+  if (/\b(?:bonus|incentive)\b/i.test(description)) return "Bonus";
   if (/\b(?:salary|payroll)\b/i.test(description)) return "Salary";
   if (/\b(?:interest|int pd)\b/i.test(description)) return "Interest";
-  return /\bupi\b/i.test(description) ? "UPI credits" : "Other income";
+  if (/\bupi\b/i.test(description)) return "UPI credits";
+  return /\b(?:neft|imps|rtgs|transfer)\b/i.test(description) ? "Bank credits" : "Other income";
+}
+
+export function rankedGroups(rows: Contribution[], metric: HeadlineMetric, group: ContributionGroup = "default") {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    if (row.metric !== metric || !row.paise) continue;
+    const label = contributionGroup(row, metric, group);
+    totals.set(label, (totals.get(label) ?? 0) + row.paise);
+  }
+  return [...totals].sort(([, a], [, b]) => Math.abs(b) - Math.abs(a));
 }
 
 type PeriodEvidence = { contributions: Contribution[]; sources: SourceEvidence[] };

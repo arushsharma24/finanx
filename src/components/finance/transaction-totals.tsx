@@ -1,3 +1,4 @@
+import { categoryLabel } from "@/lib/finance/category-paths";
 import { Prisma } from "@prisma/client";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -5,7 +6,7 @@ import { createMonthPeriod, formatMonthValue } from "@/lib/finance/period";
 import type { getTransactionList } from "@/lib/finance/queries";
 import { formatCurrency, toTitleCase } from "@/lib/utils";
 
-type LedgerRow = Awaited<ReturnType<typeof getTransactionList>>["transactions"][number];
+type LedgerRow = Awaited<ReturnType<typeof getTransactionList>>["totals"][number];
 
 export const ledgerGroups = {
   account: "Account",
@@ -19,7 +20,7 @@ function groupFor(row: LedgerRow, group: string) {
     case "account":
       return { id: row.accountId, label: row.account.name };
     case "category":
-      return { id: row.categoryId ?? "", label: row.category?.name ?? "Uncategorized" };
+      return { id: row.categoryId ?? "", label: categoryLabel(row.category) ?? "Uncategorized" };
     case "type":
       return { id: row.type, label: toTitleCase(row.type) };
     case "month": {

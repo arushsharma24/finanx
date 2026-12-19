@@ -186,3 +186,18 @@ it("reads the signed charge and repayment rows in an ICICI annual export and sto
   ]);
   expect(rowIssues).toEqual([{ row: 3, reason: "Unrecognized debit or credit marker “2.00”." }]);
 });
+
+it("distinguishes explicit single-leg transfers, card charges and ordinary payments", () => {
+  const headers = ["Date", "Description", "Amount", "CR/DR"];
+  const classify = (accountType: "bank_account" | "credit_card", rows: string[][]) => buildImportPreview({
+    rawData: { headers, rows: rows.map(([label, sign]) => ["2026-11-05", label, "500", sign]) },
+    mapping: detectColumnMapping(headers), accountId: "account", accountType, rules: [], existingTransactions: []
+  }).map((item) => item.type);
+  expect(classify("bank_account", [
+    ["NEFT transfer to self", "DR"], ["IMPS from own account", "CR"], ["CC BILL PAYMENT", "DR"],
+    ["CC PAYMENT FEE", "DR"], ["UPI transfer", "CR"], ["UPI AUTOPAY merchant", "DR"]
+  ])).toEqual(["transfer", "transfer", "transfer", "expense", "unknown", "expense"]);
+  expect(classify("credit_card", [
+    ["BBPS Payment received Ref#12345678", "CR"], ["PAYMENT THANK YOU", "CR"], ["Annual fee", "DR"], ["Merchant refund", "CR"]
+  ])).toEqual(["transfer", "transfer", "expense", "refund"]);
+});

@@ -120,7 +120,10 @@ export async function getDashboardCoverage(months: string[], transactions: Summa
     getTrackedAccounts(),
     prisma.monthImportReview.findMany({ where: { month: { in: months } } }),
     prisma.statementImport.findMany({
-      where: { importStatus: ImportStatus.imported, transactions: { some: { date: { gte: start, lte: end } } } },
+      where: { importStatus: ImportStatus.imported, OR: [
+        { rangeStart: { lte: end.toISOString().slice(0, 10) }, rangeEnd: { gte: start.toISOString().slice(0, 10) } },
+        { rangeStart: null, transactions: { some: { date: { gte: start, lte: end } } } }
+      ] },
       select: { id: true, importedAt: true, updatedAt: true, sourceAccountId: true, rangeStart: true, rangeEnd: true }
     })
   ]);

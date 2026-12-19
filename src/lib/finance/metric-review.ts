@@ -16,9 +16,9 @@ export function purposeQuestion(row: SummaryInput["transactions"][number]): { re
       metrics: row.account.type === "credit_card" ? ["spent"] : row.direction === "outflow" ? ["spent", "invested"] : [...headlineMetrics]
     };
   }
-  if (row.type === "income" && !row.typeDecision && /\bupi\b/i.test(row.normalizedDescription)
-    && !/\b(?:salary|payroll|interest)\b/i.test(row.normalizedDescription)) {
-    return { reason: "UPI credit recorded as income. Confirm what it was for.", metrics: ["earned"] };
+  if (row.type === "income" && !row.typeDecision && /\b(?:upi|imps|neft|rtgs|transfer)\b/i.test(row.normalizedDescription)
+    && !/\b(?:salary|payroll|interest|bonus)\b/i.test(row.normalizedDescription)) {
+    return { reason: "Bank transfer recorded as income. Confirm what it was for.", metrics: ["earned"] };
   }
   return null;
 }
@@ -26,10 +26,14 @@ export function purposeQuestion(row: SummaryInput["transactions"][number]): { re
 export function proposalMetrics(proposal: TypeProposal, month: string): HeadlineMetric[] {
   if (proposal.id.startsWith("investment:")) return ["spent", "invested"];
   if (proposal.id.startsWith("direction:")) return purposeQuestion(proposal.edits[0].row)?.metrics ?? [];
-  const metrics: HeadlineMetric[] = ["spent"];
+  const metrics: HeadlineMetric[] = [];
+  if (proposal.repayment && proposal.edits.every(({ row }) => row.type === "transfer")) return [];
+  if (!proposal.repayment) metrics.push("spent");
   for (const { row } of proposal.edits) {
     if (formatMonthValue(row.date) !== month) continue;
     if (row.type === "income") metrics.push("earned");
+    if (row.type === "expense") metrics.push("spent");
+    if (row.type === "unknown") metrics.push(...(purposeQuestion(row)?.metrics ?? []));
     if (row.type === "investment") metrics.push("invested");
   }
   return [...new Set(metrics)];

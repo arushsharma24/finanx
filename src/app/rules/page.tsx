@@ -1,7 +1,8 @@
+import { categoryLabel } from "@/lib/finance/category-paths";
 import { deleteScopedTypeRule } from "@/app/review/actions";
 import { prisma } from "@/lib/prisma";
 import { toTitleCase } from "@/lib/utils";
-import { createRuleAction, deleteRuleAction } from "@/app/actions";
+import { createRuleAction, deleteRuleAction, resumeExpenseRuleAction } from "@/app/actions";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -61,7 +62,6 @@ export default async function RulesPage() {
                   </option>
                 ))}
               </Select>
-              <Input name="subcategory" placeholder="Optional subcategory" />
               <Input defaultValue="100" name="priority" placeholder="Priority" type="number" />
               <Button className="md:col-span-3" type="submit">
                 Save rule
@@ -74,7 +74,7 @@ export default async function RulesPage() {
           <CardHeader>
             <CardTitle>Rule library</CardTitle>
           </CardHeader>
-          <CardContent className="overflow-hidden">
+          <CardContent className="overflow-x-auto">
             <table className="min-w-full divide-y divide-border text-sm">
               <thead className="bg-secondary/50">
                 <tr>
@@ -89,7 +89,19 @@ export default async function RulesPage() {
                 {rules.map((rule) => (
                   <tr key={rule.id}>
                     <td className="px-4 py-3">{rule.matchText}</td>
-                    <td className="px-4 py-3">{rule.category.name}</td>
+                    <td className="px-4 py-3">
+                      {categoryLabel(rule.category)}{!rule.active && <span className="ml-2 text-muted-foreground">Paused</span>}
+                      {!rule.active && !rule.category.active && rule.transactionType === "expense" && (
+                        <form action={resumeExpenseRuleAction} className="mt-2 flex min-w-64 items-center gap-2">
+                          <input type="hidden" name="id" value={rule.id} />
+                          <Select name="categoryId" defaultValue="" required aria-label={`New category for ${rule.matchText}`}>
+                            <option value="" disabled>Choose replacement</option>
+                            {categories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                          </Select>
+                          <Button type="submit" variant="outline">Resume</Button>
+                        </form>
+                      )}
+                    </td>
                     <td className="px-4 py-3">{rule.account?.name ?? "Any"}</td>
                     <td className="px-4 py-3">{rule.priority}</td>
                     <td className="px-4 py-3 text-right">

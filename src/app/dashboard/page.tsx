@@ -3,7 +3,8 @@ import Link from "next/link";
 import { CashFlowChart } from "@/components/finance/cash-flow-chart";
 import { DashboardCharts } from "@/components/finance/dashboard-charts";
 import { MonthlyChanges } from "@/components/finance/month-comparison";
-import { previousMonth } from "@/lib/finance/month-comparison";
+import { RankedBreakdown } from "@/components/finance/ranked-breakdown";
+import { contributionGroup, previousMonth, rankedGroups } from "@/lib/finance/month-comparison";
 import { SpendingBreakdown } from "@/components/finance/spending-breakdown";
 import { CategoryExpectations } from "@/components/finance/category-expectations";
 import { SpendingPatterns } from "@/components/finance/spending-patterns";
@@ -12,6 +13,7 @@ import { MonthPicker } from "@/components/finance/month-picker";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { categoryLabel } from "@/lib/finance/category-paths";
 import { dashboardMetrics, dashboardMonths, getDashboardData, summarizeDashboard, type DashboardMonth } from "@/lib/finance/dashboard";
 import { resolveImportMonth } from "@/lib/finance/import-coverage";
 import { createMonthPeriod } from "@/lib/finance/period";
@@ -59,6 +61,10 @@ export default async function DashboardPage({
   const monthRow = rows[0];
   const priorRow = priorMonth ? data.rows[0] : null;
   const totals = summarizeDashboard(rows);
+  const unassigned = rows.reduce((count, monthRow) => count + monthRow.contributions.filter((row) =>
+    row.metric === "invested" && row.source === "transaction" && row.paise !== 0 &&
+    contributionGroup(row, "invested", "default") === "Unassigned"
+  ).length, 0);
   const groups = new Map<string, DashboardMonth[]>();
   for (const row of rows) {
     const key = view === "history" ? row.month.slice(0, 4) : row.month;
@@ -83,8 +89,10 @@ export default async function DashboardPage({
     getPeriodFinanceSnapshot(month, data.byMonth.get(month)), getLargestTransactions(month), getMonthOptions({ selected: month, current })
   ]) : [null, [], []];
 
+  const pending = monthRow.sources.filter((source) => source.tracked && source.roles.length &&
+    (source.status === "missing" || source.status === "unreviewed"));
   const spendGroup = params.spendGroup === "merchant" || params.spendGroup === "account" ? params.spendGroup : "default";
-  const patterns = snapshot ? await getSpendingPatterns(monthRow, snapshot.categories.map(({ id }) => id)) : null;
+  const patterns = snapshot ? await getSpendingPatterns(monthRow, snapshot.categories) : null;
 
   return (
     <AppShell pathname="/dashboard">
@@ -128,12 +136,28 @@ export default async function DashboardPage({
                 : basis === "same" ? "Compares the prior month using only accounts with evidence in both months."
                 : "Compares all recorded activity with the previous month. Coverage can differ."}
             </p>}
-            <dl className="grid gap-3 sm:grid-cols-3">
+            {view === "month" && <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm">
+              <div>
+                <h2 className="font-semibold">Monthly files</h2>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {pending.map((source) => <Link key={source.id} className="rounded-md bg-secondary px-2.5 py-1.5 text-primary hover:underline"
+                    href={{ pathname: "/import", query: { month, account: source.id }, hash: source.status === "missing" ? "upload" : "coverage-" + source.id }}>
+                    {source.name} · {source.status === "missing" ? "Add statement" : "Review coverage"}
+                  </Link>)}
+                  {!pending.length && <p className="text-muted-foreground">No outstanding tracked statements</p>}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <Link className="font-medium text-primary underline" href={{ pathname: "/portfolio", query: { month }, hash: "import" }}>Optional broker files</Link>
+                <Link className="rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground" href={{ pathname: "/import", query: { month } }}>Import statements</Link>
+              </div>
+            </section>}
+            <dl className="grid gap-3 md:grid-cols-3">
               {dashboardMetrics.map(({ key, label, color }) => {
                 const status = totals.states[key];
                 const detail = monthRow.metrics[key];
                 return (
-                  <div className="rounded-lg border bg-secondary/40 p-4" key={key}>
+                  <div className="min-w-0 rounded-lg border bg-secondary/40 p-4" key={key}>
                     <dt className="flex items-center gap-2 text-sm font-bold">
                       <span aria-hidden="true" className="size-2.5 rounded-full" style={{ backgroundColor: `hsl(var(--chart-${color}))` }} />
                       {label}
@@ -145,6 +169,13 @@ export default async function DashboardPage({
                       </Link>
                     </dd>
                     <dd className="mt-1 text-sm text-muted-foreground">{metricDetails[key]}</dd>
+                    {view === "month" && <dd className="mt-3 space-y-2 border-t pt-2">
+                      <RankedBreakdown compact groups={rankedGroups(monthRow.contributions, key)} metric={key} query={{ month }} />
+                      <div className="flex flex-wrap gap-3 text-sm font-medium text-primary">
+                        <Link className="underline" href={{ pathname: "/transactions", query: { month, metric: key } }}>Explore {label.toLowerCase()} →</Link>
+                        {key === "invested" && <Link className="underline" href={{ pathname: "/portfolio", query: { month } }}>Portfolio</Link>}
+                      </div>
+                    </dd>}
                     {view !== "month" && <dd className="mt-1 text-sm text-muted-foreground">{status.covered} of {rows.length} months with evidence · {status.reviewed} reviewed</dd>}
                     {view === "month" && status.state !== "Reviewed" && <dd className="mt-2 space-y-1 text-sm">
                       <p className="text-muted-foreground">
@@ -155,6 +186,13 @@ export default async function DashboardPage({
                       {detail.affected > 0 ? <Link className="text-primary underline" href={{ pathname: "/review", query: { month, metric: key } }}>Review {label.toLowerCase()}</Link>
                         : <Link className="text-primary underline" href={{ pathname: detail.gaps.length ? "/import" : "/accounts", query: { month } }}>{detail.gaps.length ? "Check statements" : "Account coverage"}</Link>}
                     </dd>}
+                    {key === "invested" && unassigned > 0 && (
+                      <dd className="mt-2 text-sm font-medium text-primary">
+                        <Link className="underline" href={{ pathname: "/transactions", query: { month, metric: key, view, bucket: "Unassigned" }, hash: "activity" }}>
+                          Assign {unassigned} investment{unassigned === 1 ? "" : "s"}
+                        </Link>
+                      </dd>
+                    )}
                     {key === "invested" && totals.withdrawn !== 0 && (
                       <dd className="mt-1 text-sm text-muted-foreground">{formatCurrency(totals.withdrawn)} in recorded investment withdrawals</dd>
                     )}
@@ -166,6 +204,7 @@ export default async function DashboardPage({
               <p className="text-muted-foreground">Coverage follows your tracked account roles and statement reviews.</p>
               <div className="flex flex-wrap gap-4 font-medium text-primary">
                 <Link className="underline" href={{ pathname: "/review", query: { month } }}>Review totals</Link>
+                <Link className="underline" href={{ pathname: "/review", query: { month }, hash: "transfers" }}>Transfers & repayments</Link>
                 <Link className="underline" href={{ pathname: "/import", query: { month: coverageMonth } }}>Check statement coverage</Link>
                 <Link className="underline" href={{ pathname: "/reports/monthly", query: { month } }}>Monthly report</Link>
               </div>
@@ -281,7 +320,7 @@ export default async function DashboardPage({
                         <tr key={transaction.id}>
                           <td className="px-4 py-3">{new Date(transaction.date).toLocaleDateString("en-IN", { timeZone: "UTC" })}</td>
                           <td className="px-4 py-3">{transaction.displayName ?? transaction.rawDescription}</td>
-                          <td className="px-4 py-3">{transaction.category?.name ?? "Uncategorized"}</td>
+                          <td className="px-4 py-3">{categoryLabel(transaction.category) ?? "Uncategorized"}</td>
                           <td className="px-4 py-3 capitalize">{transaction.type}</td>
                           <td className="px-4 py-3 text-right">{formatCurrency(Number(transaction.amount))}</td>
                         </tr>

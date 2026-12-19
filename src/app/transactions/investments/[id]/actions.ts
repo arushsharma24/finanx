@@ -20,6 +20,8 @@ function validPositive(value: string, pattern: RegExp) {
 function returnTo(id: string, issue?: string) {
   const path = `/transactions/investments/${encodeURIComponent(id)}`;
   revalidatePath(path);
+  revalidatePath("/portfolio");
+  revalidatePath("/transactions");
   redirect((issue ? `${path}?issue=${issue}` : path) as Route);
 }
 
@@ -40,7 +42,7 @@ export async function addInvestmentAllocation(form: FormData) {
 
   const issue = await prisma.$transaction(async (db) => {
     const row = await db.transaction.findUnique({
-      where: { id }, select: { amount: true, type: true, direction: true, investmentAllocations: { select: { amount: true } } }
+      where: { id, portfolioEntries: { none: {} } }, select: { amount: true, type: true, direction: true, investmentAllocations: { select: { amount: true } } }
     });
     if (!row || row.type !== "investment" || row.direction !== "outflow") return "contribution";
     const allocated = row.investmentAllocations.reduce((sum, item) => sum + toPaise(item.amount), 0);

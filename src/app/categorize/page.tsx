@@ -1,3 +1,4 @@
+import { categoryLabel, categoryPaths } from "@/lib/finance/category-paths";
 import Link from "next/link";
 import { categorizationQueueWhere } from "@/lib/finance/categorization-queue";
 import { CategorizeQueue } from "@/components/finance/categorize-queue";
@@ -46,7 +47,7 @@ export default async function CategorizePage({ searchParams }: { searchParams: P
               <CategorizeQueue
                 key={transaction.id}
                 canSkip={queueCount > 1}
-                categories={categories.map((category) => ({ id: category.id, name: category.name }))}
+                categories={categoryPaths(categories).map(({ id, path }) => ({ id, name: path }))}
                 transaction={{
                   id: transaction.id,
                   date: transaction.date,
@@ -82,7 +83,7 @@ export default async function CategorizePage({ searchParams }: { searchParams: P
                           {item.displayName ?? item.rawDescription}
                         </Link>
                         <p className="text-sm text-muted-foreground">
-                          {formatDateLabel(item.date)} · {item.account.name} · {item.category?.name ?? "Uncategorized"}
+                          {formatDateLabel(item.date)} · {item.account.name} · {categoryLabel(item.category) ?? "Uncategorized"}
                         </p>
                       </div>
                       <div className="sm:text-right">

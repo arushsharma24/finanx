@@ -8,7 +8,7 @@ import {
 } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 
-import { buildTransactionFingerprint, computeCategorySpend, computeMonthlySummary, detectDuplicate, type TransactionWithRelations } from "@/lib/finance";
+import { buildTransactionFingerprint, computeCategorySpend, computeMonthlySummary, detectDuplicate, generateMonthlyInsights, type TransactionWithRelations } from "@/lib/finance";
 
 const period = {
   startDate: new Date("2026-04-01T00:00:00.000Z"),
@@ -316,5 +316,77 @@ describe("finance reporting", () => {
         new Set([fingerprint])
       )
     ).toBe(true);
+  });
+});
+
+describe("category hierarchy", () => {
+  const categories = [
+    { id: "friends", name: "Friends", parentCategoryId: "dining", expectedMonthlyAmount: 500 },
+    { id: "family", name: "Family", parentCategoryId: "dining", expectedMonthlyAmount: null },
+    { id: "dining", name: "Dining", expectedMonthlyAmount: 1000 },
+    { id: "gifts", name: "Gifts", expectedMonthlyAmount: null },
+    { id: "friend-gift", name: "Friends", parentCategoryId: "gifts", expectedMonthlyAmount: 200 }
+  ];
+  function expense(categoryId: string, amount: number, card = false) {
+    return {
+      id: categoryId, date: period.startDate, amount: dec(amount), categoryId, direction: "outflow", type: "expense",
+      account: { type: card ? "credit_card" : "bank_account" }
+    } as TransactionWithRelations;
+  }
+
+  it("rolls up direct, child and linked repayment amounts once while keeping separate targets", () => {
+    const meal = expense("friends", 2400, true);
+    const credit = {
+      ...expense("friend-gift", 1600), direction: "inflow", type: "split_settlement", settledExpense: meal
+    } as TransactionWithRelations;
+    const input = {
+      transactions: [meal, credit, expense("dining", 120.25), expense("family", 200), expense("friend-gift", 350)],
+      monthlyAdjustments: [], sharedAdjustments: []
+    };
+    const groups = computeCategorySpend(input, categories);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toMatchObject({
+      categoryName: "Dining", amount: 1120.25, cardAmount: 800, otherAmount: 320.25, expectedAmount: 1000, difference: 120.25,
+      children: [
+        { categoryId: "friends", amount: 800, cardAmount: 800, expectedAmount: 500, difference: 300 },
+        { categoryId: "family", amount: 200 },
+        { categoryName: "No subcategory", amount: 120.25, hasExpected: false }
+      ]
+    });
+    expect(groups[1]).toMatchObject({
+      categoryName: "Gifts", amount: 350, hasExpected: false,
+      children: [{ categoryId: "friend-gift", expectedAmount: 200, difference: 150 }]
+    });
+    expect(groups.reduce((sum, row) => sum + row.amount, 0)).toEqual(computeMonthlySummary(input, period).expenseTotal);
+  });
+
+  it("preserves negative child amounts and empty child targets even if the parent nets to zero", () => {
+    const refund = { ...expense("friends", 200), direction: "inflow", type: "refund" } as TransactionWithRelations;
+    const rows = computeCategorySpend({
+      transactions: [refund, expense("family", 200)], monthlyAdjustments: [], sharedAdjustments: []
+    }, categories);
+    expect(rows.find((row) => row.categoryId === "dining")).toMatchObject({
+      amount: 0, children: [{ categoryId: "family", amount: 200 }, { categoryId: "friends", amount: -200 }]
+    });
+    expect(rows.find((row) => row.categoryId === "gifts")).toMatchObject({
+      amount: 0, children: [{ categoryId: "friend-gift", expectedAmount: 200, difference: -200 }]
+    });
+  });
+
+  it("keeps an archived label's historical spending without comparing its retired target", () => {
+    const rows = computeCategorySpend({
+      transactions: [expense("old", 500)], monthlyAdjustments: [], sharedAdjustments: []
+    }, [{ id: "old", name: "Past purchases", expectedMonthlyAmount: 1000, active: false }]);
+    expect(rows).toMatchObject([{ categoryId: "old", amount: 500, hasExpected: false }]);
+  });
+
+  it("uses the parent budget for highlights, then child budgets if the parent has no target", () => {
+    const input = { transactions: [expense("friends", 4000)], monthlyAdjustments: [], sharedAdjustments: [] };
+    const summary = computeMonthlySummary(input, period);
+    const insights = generateMonthlyInsights(summary, computeCategorySpend(input, categories));
+    expect(insights.find((item) => item.id === "over-budget")?.title).toBe("Dining ran high");
+    const childOnly = categories.map((row) => row.id === "dining" ? { ...row, expectedMonthlyAmount: null } : row);
+    const childInsights = generateMonthlyInsights(summary, computeCategorySpend(input, childOnly));
+    expect(childInsights.find((item) => item.id === "over-budget")?.title).toBe("Dining › Friends ran high");
   });
 });
