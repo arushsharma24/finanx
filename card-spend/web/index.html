@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Card Spend</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div>
+        <p class="privacy"><span aria-hidden="true"></span> Local dashboard</p>
+        <h1>Card Spend</h1>
+      </div>
+      <button type="button" id="refresh">Refresh statements</button>
+    </header>
+    <p id="status" role="status" aria-live="polite">Reading statements…</p>
+    <section id="overview" class="overview" hidden aria-labelledby="period-label">
+      <div class="period">
+        <h2 id="period-label"></h2>
+        <div class="filters">
+          <label>View <select id="mode">
+            <option value="rolling">Rolling 12 months</option>
+            <option value="calendar">Calendar year</option>
+            <option value="financial">Financial year (Apr–Mar)</option>
+          </select></label>
+          <label><span id="range-label">Ending month</span> <select id="range"></select></label>
+        </div>
+      </div>
+      <div class="summary" id="summary"></div>
+      <div class="chart-section">
+        <h3>Monthly net spend</h3>
+        <div id="chart" class="chart" aria-hidden="true"></div>
+      </div>
+    </section>
+    <section id="breakdown" hidden aria-labelledby="breakdown-title">
+      <h2 id="breakdown-title">Spending by card</h2>
+      <p class="note">Net spend is charges less identified refunds. A dash means no rows for that card and month.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Monthly spending by card">
+        <table id="spend-table" aria-labelledby="breakdown-title"></table>
+      </div>
+    </section>
+    <section id="empty" class="empty" hidden>
+      <h2>Add your statements</h2>
+      <p>Create a folder for each card inside <code>credit_cards/</code>, add a <code>card.json</code> that selects its parser, and drop in the statements. Then refresh statements.</p>
+      <p class="note">Use <code>hdfc-billed-pdf</code> for HDFC billed PDFs or <code>table</code> for standard CSV and Excel exports.</p>
+    </section>
+    <section id="sources" hidden aria-labelledby="sources-title">
+      <h2 id="sources-title">Statement files</h2>
+      <div id="source-list"></div>
+    </section>
+  </main>
+</body>
+</html>
