@@ -27,6 +27,7 @@ import {
 } from "@/lib/finance/import";
 import { applyCategorizationRules, createMonthPeriod, normalizeCandidateTransaction } from "@/lib/finance";
 import { headlineMetrics, validTypeForDirection } from "@/lib/finance/contributions";
+import { dividendGroup } from "@/lib/finance/month-comparison";
 import { categorizationQueueWhere } from "@/lib/finance/categorization-queue";
 import { reviewImportRows, type ImportDecisions, type ImportWriteRow } from "@/lib/finance/import-review";
 import { reconcileStatement, statementRange } from "@/lib/finance/reconciliation";
@@ -486,14 +487,15 @@ const ledgerOrder = [{ date: "asc" }, { id: "asc" }] satisfies Prisma.Transactio
 
 async function importPreviewData(metadata: ImportMetadata, mapping: ImportColumnMapping, account: { id: string; type: AccountType }, start = "", end = "") {
   const range = statementRange(start, end) ?? undefined;
-  const [rules, scopedRules, existingTransactions, observations] = await Promise.all([
+  const [rules, scopedRules, existingTransactions, observations, dividendCategory] = await Promise.all([
     prisma.categorizationRule.findMany({
       where: { active: true, category: { active: true } },
       orderBy: { priority: "asc" }
     }),
     prisma.scopedTypeRule.findMany({ where: { accountId: account.id } }),
     prisma.transaction.findMany({ where: { accountId: account.id }, select: { ...ledgerEvidence, type: true }, orderBy: ledgerOrder }),
-    prisma.statementRowObservation.findMany({ where: { accountId: account.id } })
+    prisma.statementRowObservation.findMany({ where: { accountId: account.id } }),
+    prisma.category.findFirst({ where: { name: dividendGroup, parentCategoryId: null, active: true }, select: { id: true } })
   ]);
 
   const { previewRows, rowIssues } = inspectImportRows({
@@ -505,6 +507,7 @@ async function importPreviewData(metadata: ImportMetadata, mapping: ImportColumn
     accountId: account.id,
     accountType: account.type,
     rules, scopedRules,
+    dividendCategoryId: dividendCategory?.id,
     existingTransactions
   });
 

@@ -1,12 +1,13 @@
 import type { Route } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { ChartPie, BarChart3, FolderInput, LayoutDashboard, ListTodo, Receipt, Settings, Shapes, Tags, WalletCards } from "lucide-react";
+import { ChartPie, BarChart3, FolderInput, LayoutDashboard, ListTodo, MessageSquare, Receipt, Settings, Shapes, Tags, WalletCards } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 const navigation = [
   { href: "/dashboard" as Route, label: "Overview", icon: LayoutDashboard },
+  { href: "/chat" as Route, label: "Chat", icon: MessageSquare },
   { href: "/portfolio" as Route, label: "Portfolio", icon: ChartPie },
   { href: "/transactions" as Route, label: "Transactions", icon: Receipt },
   { href: "/import" as Route, label: "Import", icon: FolderInput },

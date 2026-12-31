@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { resumeExpenseRuleAction } from "@/app/actions";
 import { getTransactionList } from "@/lib/finance/queries";
 import { investmentGroup } from "@/lib/finance/destinations";
+import { loadLedger } from "./load-ledger";
 import { setInvestmentDestination } from "./destination-actions";
 
 const filename = vi.hoisted(() => "ledger-" + crypto.randomUUID() + ".db");
@@ -104,4 +105,22 @@ it("assigns and resets a destination independently of category and amount", asyn
   }
   form.set("id", "1");
   await expect(setInvestmentDestination(form)).rejects.toMatchObject({ code: "P2025" });
+});
+
+it("opens the editor with more than a thousand expenses and excludes the current settlement", async () => {
+  const purchase = await prisma.transaction.findUniqueOrThrow({ where: { id: "1" } });
+  await prisma.transaction.createMany({ data: Array.from({ length: 1_100 }, () => ({
+    accountId: purchase.accountId, date: purchase.date, amount: 10,
+    rawDescription: "Purchase", normalizedDescription: "purchase", direction: "outflow" as const, type: "expense" as const
+  })) });
+  const credit = {
+    accountId: purchase.accountId, date: purchase.date, rawDescription: "Settlement", normalizedDescription: "settlement",
+    direction: "inflow" as const, type: "split_settlement" as const, settledExpenseId: purchase.id
+  };
+  const current = await prisma.transaction.create({ data: { ...credit, amount: 2 } });
+  await prisma.transaction.create({ data: { ...credit, amount: 3 } });
+  const ledger = await loadLedger({ month: "2026-11", edit: current.id });
+  expect(ledger.editTransaction?.id).toBe(current.id);
+  expect(ledger.expenses).toHaveLength(1151);
+  expect(ledger.expenses.find(({ id }) => id === purchase.id)?.splitSettlements.map(({ amount }) => Number(amount))).toEqual([3]);
 });

@@ -20,9 +20,13 @@ export const inferenceInput = z.union([
 export function runLocal(input: z.infer<typeof inferenceInput>, profiles: ModelProfiles = defaultProfiles, signal?: AbortSignal) {
   const request = inferenceInput.parse(input);
   const model = "profile" in request ? profiles[request.profile] : request.model;
+  return runLocalInference(signal, combined => complete({ model, prompt: request.prompt, json: request.json }, combined));
+}
+
+export function runLocalInference<T>(signal: AbortSignal | undefined, task: (signal: AbortSignal) => Promise<T>) {
   const deadline = AbortSignal.timeout(120_000);
   const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  return queue.run(combined, () => complete({ model, prompt: request.prompt, json: request.json }, combined));
+  return queue.run(combined, () => task(combined));
 }
 
 export class InvalidOutputError extends Error {}

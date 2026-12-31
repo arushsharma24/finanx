@@ -45,19 +45,34 @@ export async function loadLedger(params: Record<string, string | undefined>) {
   const reviewMonth = resolveImportMonth(month).selected;
   const archivedFilter = categoryId && categoryId !== "uncategorized" && !categories.some(({ id }) => id === categoryId)
     ? await prisma.category.findFirst({ where: { id: categoryId, active: false }, select: { name: true } }) : null;
-  const expenses = editTransaction ? await prisma.transaction.findMany({
-    where: { type: "expense", id: { not: editTransaction.id } },
-    select: {
-      id: true, date: true, displayName: true, rawDescription: true, amount: true,
-      account: { select: { name: true } }, category: { select: { name: true, parentCategory: { select: { name: true } } } },
-      excludeFromSpending: true, personalShareAmount: true,
-      splitSettlements: {
-        where: { id: { not: editTransaction.id }, type: "split_settlement", direction: "inflow", excludeFromSpending: false },
-        select: { amount: true }
-      }
-    },
-    orderBy: [{ date: "desc" }, { id: "asc" }]
-  }) : [];
+  // Load credits by their own filters so Prisma does not bind every expense ID
+  // in the query that excludes the settlement currently being edited.
+  const [expenseRows, credits] = editTransaction ? await Promise.all([
+    prisma.transaction.findMany({
+      where: { type: "expense", id: { not: editTransaction.id } },
+      select: {
+        id: true, date: true, displayName: true, rawDescription: true, amount: true,
+        account: { select: { name: true } }, category: { select: { name: true, parentCategory: { select: { name: true } } } },
+        excludeFromSpending: true, personalShareAmount: true
+      },
+      orderBy: [{ date: "desc" }, { id: "asc" }]
+    }),
+    prisma.transaction.findMany({
+      where: {
+        id: { not: editTransaction.id }, type: "split_settlement", direction: "inflow", excludeFromSpending: false,
+        settledExpenseId: { not: null }
+      },
+      select: { settledExpenseId: true, amount: true }
+    })
+  ]) : [[], []];
+  const byExpense = new Map<string, typeof credits>();
+  for (const credit of credits) {
+    if (!credit.settledExpenseId) continue;
+    const linked = byExpense.get(credit.settledExpenseId);
+    if (linked) linked.push(credit);
+    else byExpense.set(credit.settledExpenseId, [credit]);
+  }
+  const expenses = expenseRows.map((expense) => ({ ...expense, splitSettlements: byExpense.get(expense.id) ?? [] }));
 
   return {
     accounts, categories, merchants, monthOptions, statementId, statement, month, ledgerMonth,

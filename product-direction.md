@@ -93,6 +93,8 @@ Use **Missing** when there's no evidence, **Partial** for a recorded subtotal wi
 
 **Make review proportional to uncertainty.** Confirm clean source periods together after showing date gaps and failures. A first and last transaction cannot establish the statement boundaries. Ask for the range if unavailable. Keep explicit no-activity confirmation. Retain receipt evidence when later imports overlap.
 
+**Remember recurring income categories.** After a user categorizes a credit, offer to remember it for future imports. Preview a category rule scoped to the account, credit direction and stable payee wording. An SBI dividend credit can retain the issuer and the bank's payment prefix while leaving out the changing reference. Show which rule matched in the import preview. When payee wording is ambiguous or prior decisions disagree, suggest a category for review. Preserve existing manual choices and allow the user to disable the rule.
+
 **Build insight after trust.** Once three prior reviewed months exist, show median monthly personal spend as a starting baseline. Show actual spend alongside a typical figure excluding explicitly marked one-offs. Keep one-offs in every historical total. Give a category its own comparison only when enough of that category is labelled to be meaningful, otherwise show the unlabelled amount. Start with user-set expectations where available.
 
 ## Engineering shape
@@ -130,7 +132,7 @@ My defaults are in bold. Each is reversible without changing the statement ledge
 | --- | --- | --- |
 | 1 · Trust one month | Shared contributions, clickable figures, explicit type actions and a reversible conflict preview. Align report labels now. | Reproduce the November example on fixtures, undo it, and reconcile every view to the paisa. April summary-only data still works. No historical edits on upgrade. |
 | 2 · Explain a change | Prior-month drivers, per-metric coverage and targeted review. | Explain the October salary question in one click. A missing card does not hide salary. A reviewed bank-only SIP needs no fund file. |
-| 3 · Make next month easier | Confirmable repayment links, scoped rules, batch coverage and annual reconciliation. | Import in either order, repeat the same files and add an annual file. No duplicate effects, lost identical purchases, repeated questions or overwritten decisions. |
+| 3 · Make next month easier | Confirmable repayment links, scoped rules, remembered income categories, batch coverage and annual reconciliation. | Import in either order, repeat the same files and add an annual file. An approved income rule survives changing bank references and matches only its intended account, direction and payee. No duplicate effects, lost identical purchases, repeated questions or overwritten decisions. |
 | 4 · Make it useful over time | Typical spend, one-offs, expected versus actual and optional investment enrichment. | Identify a large spike without distorting history. Adding fund details changes no headline. |
 
 **Success target** — After setup, time three monthly reviews. Aim for under five minutes of active work per ordinary month after collecting files, zero mandatory category edits and no repeat decisions for already recognized patterns. Record what still required thought. If collecting files dominates, automate collection next. If explaining a number dominates, improve the evidence and rules first.

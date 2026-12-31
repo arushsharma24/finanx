@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { ChatModelStats } from "./chat-types";
 import { contextTokens, outputTokens, type Completion, type LocalModel, type Prompt } from "./playground";
 
 const endpoint = "http://127.0.0.1:11434/api";
@@ -67,10 +68,14 @@ async function loadedBytes(name: string, signal: AbortSignal) {
   }
 }
 
-export async function localArchitecture(model: string, signal: AbortSignal) {
+async function localModelInfo(model: string, signal: AbortSignal) {
   const info = modelInfo.safeParse(await request("/show", signal, { model }));
   if (!info.success || info.data.remote_host || info.data.remote_model || !info.data.capabilities.includes("completion")) return null;
-  return info.data.model_info["general.architecture"];
+  return info.data;
+}
+
+export async function localArchitecture(model: string, signal: AbortSignal) {
+  return (await localModelInfo(model, signal))?.model_info["general.architecture"] ?? null;
 }
 
 export async function complete({ model, prompt, json }: Prompt & { model: string }, signal: AbortSignal): Promise<Completion | null> {
@@ -100,5 +105,50 @@ export async function complete({ model, prompt, json }: Prompt & { model: string
     outputTokens: result.eval_count,
     tokensPerSecond: result.eval_duration > 0 ? result.eval_count * 1e9 / result.eval_duration : null,
     loadedBytes: await loadedBytes(model, signal)
+  };
+}
+
+const toolCall = z.object({
+  id: z.string().optional(),
+  function: z.object({ index: z.number().optional(), name: z.string(), arguments: z.record(z.unknown()) })
+});
+
+const conversationResponse = z.object({
+  done: z.literal(true),
+  done_reason: z.string().optional(),
+  load_duration: z.number().nonnegative().optional(),
+  prompt_eval_count: z.number().int().nonnegative().optional(),
+  prompt_eval_duration: z.number().nonnegative().optional(),
+  eval_count: z.number().int().nonnegative().optional(),
+  eval_duration: z.number().nonnegative().optional(),
+  message: z.object({ role: z.literal("assistant"), content: z.string(), tool_calls: z.array(toolCall).optional() })
+});
+
+export type OllamaMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "tool"; content: string; tool_name: string }
+  | z.infer<typeof conversationResponse>["message"];
+
+export async function openLocalConversation(model: string, signal: AbortSignal) {
+  if (!(await localModels(signal)).some(item => item.name === model)) return null;
+  const info = await localModelInfo(model, signal);
+  if (!info?.capabilities.includes("tools")) return null;
+
+  return async (messages: OllamaMessage[], tools?: object[]) => {
+    const result = conversationResponse.parse(await request("/chat", signal, {
+      model, messages, tools,
+      stream: false, think: false, keep_alive: "2m",
+      options: { temperature: 0, num_ctx: 4096, num_predict: 420 }
+    }));
+    const stats: ChatModelStats = {
+      loadMs: result.load_duration === undefined ? undefined : result.load_duration / 1e6,
+      inputTokens: result.prompt_eval_count,
+      outputTokens: result.eval_count,
+      promptMs: result.prompt_eval_duration === undefined ? undefined : result.prompt_eval_duration / 1e6,
+      generationMs: result.eval_duration === undefined ? undefined : result.eval_duration / 1e6,
+      tokensPerSecond: result.eval_duration && result.eval_count !== undefined
+        ? result.eval_count * 1e9 / result.eval_duration : undefined
+    };
+    return { message: result.message, truncated: result.done_reason === "length", stats };
   };
 }
