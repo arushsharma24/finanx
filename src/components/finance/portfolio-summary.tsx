@@ -26,7 +26,7 @@ export async function PortfolioSummary({ month, data }: { month: string; data?: 
     <CardHeader>
       <CardTitle>Portfolio · {formatDateLabel(through)}</CardTitle>
       <div className="text-2xl font-bold tabular-nums">{paise === null ? "—" : formatCurrency(paise / 100)}</div>
-      <CardDescription>{holdings.length ? `${holdings.length} open positions · ${unpriced ? unpriced + " excluded from this subtotal" : "All priced"} · Latest supplied quotes`
+      <CardDescription>{holdings.length ? `${holdings.length} open positions · ${unpriced ? unpriced + " excluded from this subtotal" : "All priced"}`
         : "Add optional trade files or fund allocations to track your units."}</CardDescription>
     </CardHeader>
     <CardContent className="space-y-3 text-sm">

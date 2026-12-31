@@ -3,10 +3,10 @@ import { read, utils } from "xlsx";
 
 import { applyCategorizationRules } from "./categorization";
 import { findScopedTypeRule } from "./scoped-type-rules";
-import type { statementRefundHints } from "./refund-candidates";
 import type { Reconciliation } from "./reconciliation";
 import { buildTransactionFingerprint } from "./duplicates";
 import { normalizeCandidateTransaction, normalizeDescription } from "./normalize";
+import { isIndmoneyTradesHeader } from "./portfolio-import";
 import { importMappingFields, type ImportColumnMapping } from "./import-columns";
 
 export type { ImportColumnMapping } from "./import-columns";
@@ -42,17 +42,20 @@ export type ImportMetadata = {
   appliedMapping?: ImportColumnMapping;
   previewRows?: ImportPreviewRow[];
   sourceSkipped?: number;
+  portfolioReport?: "indmoney";
   pdfParsers?: import("./credit-card-pdf").CreditCardPdfParser[];
-  refundHints?: ReturnType<typeof statementRefundHints>;
-  categoryHints?: { date: string; description: string; category: string; count: number }[];
   sourceIssues?: { page: number; line: number; reason: string; text: string }[];
   reconciliation?: Reconciliation;
-  confirmation?: { skippedDuplicateIndexes: number[]; observations?: { index: number; transactionId: string; reason: string }[] };
+  confirmation?: {
+    skippedDuplicateIndexes: number[];
+    observations?: { index: number; transactionId: string; reason: string }[];
+    refunds?: { index: number; purchaseId: string }[];
+  };
   rowIssues?: ImportRowIssue[];
   error?: string;
 };
 
-export async function parseWorkbookFile(file: File) {
+export async function parseWorkbookFile(file: File): Promise<RawImportData & Pick<ImportMetadata, "portfolioReport">> {
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
   if (file.name.toLowerCase().endsWith(".csv")) {
@@ -73,6 +76,8 @@ export async function parseWorkbookFile(file: File) {
       defval: "",
       raw: true
     }).map((row) => row.map((cell) => cell instanceof Date ? cell.toISOString().slice(0, 10) : String(cell)));
+
+    if (matrix.some(isIndmoneyTradesHeader)) return { headers: [], rows: [], portfolioReport: "indmoney" };
 
     const headerIndex = matrix.findIndex((row) => {
       const mapping = detectColumnMapping(row.map(sanitizeHeader));

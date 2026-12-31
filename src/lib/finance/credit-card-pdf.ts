@@ -7,9 +7,10 @@ import { pageLines, type PdfTextItem } from "./pdf-text";
 
 export type CreditCardPdfParser = "HDFC" | "ICICI";
 
-export async function readCreditCardPdf(buffer: ArrayBuffer) {
+export async function readCreditCardPdf(buffer: ArrayBuffer, password?: string) {
   const task = getDocument({
     data: new Uint8Array(buffer),
+    password,
     disableFontFace: true,
     useSystemFonts: false
   });

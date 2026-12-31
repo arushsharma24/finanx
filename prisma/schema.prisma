@@ -145,6 +145,9 @@ model Transaction {
   settledExpenseId      String?
   settledExpense        Transaction?         @relation("SplitSettlement", fields: [settledExpenseId], references: [id], onDelete: SetNull)
   splitSettlements      Transaction[]        @relation("SplitSettlement")
+  refundExpenseId       String?
+  refundExpense         Transaction?         @relation("PurchaseRefund", fields: [refundExpenseId], references: [id], onDelete: SetNull)
+  refunds               Transaction[]        @relation("PurchaseRefund")
   statementObservations StatementRowObservation[]
   bankRepayment         RepaymentLink?       @relation("BankRepayment")
   cardRepayment         RepaymentLink?       @relation("CardRepayment")
@@ -156,6 +159,7 @@ model Transaction {
   @@index([type, date])
   @@index([categoryId, date])
   @@index([settledExpenseId])
+  @@index([refundExpenseId])
 }
 
 model CategorizationRule {
@@ -345,4 +349,13 @@ model PortfolioEntry {
 
   @@index([transactionId])
   @@index([date])
+}
+
+model PortfolioImportLayout {
+  source    String
+  sheet     String
+  signature String
+  layout    String
+
+  @@id([source, sheet, signature])
 }

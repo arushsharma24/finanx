@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import * as XLSX from "xlsx";
 
 import { investmentGroup, sources } from "./destinations";
+import { parseWorkbookFile } from "./import";
 import { portfolioAt } from "./portfolio";
 import { parseEntry, parsePortfolioFile } from "./portfolio-import";
 
@@ -65,4 +66,27 @@ it("rejects invalid trades, wrong currencies, and indistinguishable fills", () =
   expect(() => parse("2026-11-10,ABC,Deposit,1,3")).toThrow("unrelated cash");
   expect(() => parse("2026-11-10,ABC,Sell,-1,3")).toThrow("positive");
   expect(() => parseEntry("funds", { date: "2026-10-01", instrument: "X", action: "buy", units: "1", currency: "USD" })).toThrow("INR");
+});
+
+it("detects an INDmoney USD trade report after its summary and stops at the disclaimer", async () => {
+  const csv = [
+    "Total Trades,2",
+    "Total Buy Amount ($),30",
+    "",
+    "Trade Date,Ticker,Side,Quantity,($) Price,($) Amount,($) Commission,Status,Broker",
+    "2026-11-10,ABC,Buy,1,30,30,0,FILLED,INDMONEY GLOBAL",
+    "2026-11-11,ABC,Sell,0.5,32,16,0,FILLED,INDMONEY GLOBAL",
+    "",
+    "Disclaimer:-",
+    "This report is for reference."
+  ].join("\n");
+  const buffer = Buffer.from(csv);
+  const rows = parsePortfolioFile(buffer, "indmoney");
+  expect(rows.map(row => [row.action, row.units?.toString(), row.price?.toString()])).toEqual([
+    ["buy", "1", "30"], ["sell", "0.5", "32"]
+  ]);
+  expect(() => parsePortfolioFile(buffer, "zerodha")).toThrow("Choose INDmoney");
+  expect(await parseWorkbookFile(new File([csv], "trades.csv"))).toEqual({
+    headers: [], rows: [], portfolioReport: "indmoney"
+  });
 });

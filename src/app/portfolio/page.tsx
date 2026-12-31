@@ -50,7 +50,9 @@ export default async function PortfolioPage({ searchParams }: {
       <PortfolioSummary month={month} data={portfolio} />
       <Card>
         <CardHeader><CardTitle>Holdings</CardTitle>
-          <CardDescription>Opening units + purchases − sales. Each value uses the last supplied quote and its exchange rate. Trade prices are historical.</CardDescription>
+          <CardDescription>{month === current
+            ? "Values use the latest daily close or fund NAV, with USD holdings converted at the latest daily exchange rate."
+            : "Values use the latest saved quote through the selected month."}</CardDescription>
         </CardHeader>
         <CardContent className="overflow-auto">
           {holdings.length ? <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
@@ -65,7 +67,10 @@ export default async function PortfolioPage({ searchParams }: {
                 <td>{units.toString()}</td>
                 <td className="pl-4">{quote ? <>
                   {isUsd(source) ? "$" : "₹"}{quote.price?.toString()}
-                  <p className="text-xs text-muted-foreground">{formatDateLabel(quote.date)}{quote.usdInr && " · ₹" + quote.usdInr + "/USD"}</p>
+                  <p className="text-xs text-muted-foreground">{formatDateLabel(quote.date)} · {quote.provider ?? "Saved quote"}</p>
+                  {quote.usdInr && <p className="text-xs text-muted-foreground">
+                    ₹{quote.usdInr.toString()}/USD{quote.fxDay && ` · ${formatDateLabel(new Date(quote.fxDay))} · Frankfurter`}
+                  </p>}
                 </> : "—"}</td>
                 <td className="pl-4 font-medium">{paise === null ? issue : formatCurrency(paise / 100)}</td>
                 <td className="pl-4"><Link className="text-primary underline" href={{ pathname: "/portfolio", query: { month, source, instrument }, hash: "import" }}>Update price</Link></td>

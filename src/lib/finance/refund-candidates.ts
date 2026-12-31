@@ -11,6 +11,8 @@ type RefundEntry = {
   rawDescription: string;
   normalizedDescription: string;
   type?: string;
+  excludeFromSpending?: boolean;
+  key?: string;
 };
 
 const excluded = new Set(["transfer", "split_settlement", "reimbursement", "investment", "adjustment"]);
@@ -21,7 +23,7 @@ export function possibleRefund(purchase: RefundEntry, credit: RefundEntry) {
   if (purchase.direction !== "outflow" || credit.direction !== "inflow" ||
     (purchase.type && purchase.type !== "expense") || excluded.has(credit.type ?? "") ||
     cardReceipt.test(credit.normalizedDescription) || delay < 0 || delay > refundWindowMs ||
-    amount <= 0 || amount !== toPaise(credit.amount)) return;
+    purchase.excludeFromSpending || credit.excludeFromSpending || amount <= 0 || amount !== toPaise(credit.amount)) return;
 
   const refs = new Set(purchase.rawDescription.match(/\b\d{8,}\b/g) ?? []);
   if (credit.rawDescription.match(/\b\d{8,}\b/g)?.some(ref => refs.has(ref))) return "matching reference";
@@ -44,10 +46,10 @@ export function statementRefundHints(newRows: (RefundEntry & { date: string; amo
     if (credit.direction !== "inflow") return [];
     const matches = (purchases.get(toPaise(credit.amount)) ?? []).flatMap(purchase => {
       const evidence = possibleRefund(purchase, credit);
-      return evidence ? [{ purchase: purchase.rawDescription, date: new Date(purchase.date).toISOString().slice(0, 10), evidence }] : [];
+      return evidence ? [{ key: purchase.key, purchase: purchase.rawDescription, date: new Date(purchase.date).toISOString().slice(0, 10), evidence }] : [];
     });
     const stronger = matches.filter(match => match.evidence !== "matching amount only");
     const best = stronger.length ? stronger : matches;
-    return best.length ? [{ credit: credit.rawDescription, date: credit.date.slice(0, 10), amount: credit.amount, matches: best.slice(0, 3), count: best.length }] : [];
+    return best.length ? [{ key: credit.key, credit: credit.rawDescription, date: credit.date.slice(0, 10), amount: credit.amount, matches: best.slice(0, 3), count: best.length }] : [];
   });
 }

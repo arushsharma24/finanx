@@ -27,6 +27,7 @@ export function StatementReceipt({
     : (row: (typeof parsed)[number]) => row.duplicate;
   const reconciliation = metadata.reconciliation;
   const observations = new Map(metadata.confirmation?.observations?.map((row) => [row.index, row.transactionId]));
+  const refunds = new Map(metadata.confirmation?.refunds?.map(row => [row.index, row.purchaseId]));
   const months = summarizeImportMonths(parsed, isDuplicate);
   const added = omitted ? parsed.filter((_, index) => !omitted.has(index)) : undefined;
   const duplicateCount = confirmed ? omitted?.size ?? Math.max(0, statement.parsedTransactionCount - ledgerCount)
@@ -35,12 +36,12 @@ export function StatementReceipt({
   const rows: ReceiptRow[] = parsed.map((row, index) => {
     const skipped = isDuplicate?.(row, index) ?? false;
     return {
-      transactionId: confirmed ? observations.get(index) : reconciliation?.rows[index]?.transactionId,
+      transactionId: confirmed ? observations.get(index) ?? refunds.get(index) : reconciliation?.rows[index]?.transactionId,
       month: row.date.slice(0, 7),
       location: row.dataRow ? `Data row ${row.dataRow}` : `Parsed row ${index + 1}`,
       description: `${formatDateLabel(row.date)} · ${row.rawDescription} · ${toTitleCase(row.type)}`,
       amount: (row.direction === "inflow" ? "+" : "−") + formatCurrency(row.amount),
-      outcome: reconciliation?.rows[index]?.status === "ambiguous" ? "Review possible match" : skipped ? duplicateReason : confirmed && omitted ? "Added" : "Parsed",
+      outcome: reconciliation?.rows[index]?.status === "ambiguous" ? "Review possible match" : skipped ? duplicateReason : refunds.has(index) ? "View original purchase" : confirmed && omitted ? "Added" : "Parsed",
       skipped,
       group: skipped ? duplicateReason : undefined
     };
@@ -188,7 +189,7 @@ export function StatementReceipt({
                       <td className="whitespace-nowrap p-2 align-top">{row.location}</td>
                       <td className="max-w-xs break-words p-2 align-top">{row.description}</td>
                       <td className="whitespace-nowrap p-2 text-right align-top tabular-nums">{row.amount || "—"}</td>
-                      <td className={`p-2 align-top ${row.skipped ? "text-destructive" : ""}`}>{row.transactionId ? <Link className={linkStyle} href={{ pathname: "/transactions", query: { month: row.month, edit: row.transactionId }, hash: "edit-transaction" }}>{row.outcome}</Link> : row.outcome}</td>
+                      <td className={`p-2 align-top ${row.skipped ? "text-destructive" : ""}`}>{row.transactionId ? <Link className={linkStyle} href={{ pathname: "/transactions", query: { month: row.outcome === "View original purchase" ? undefined : row.month, edit: row.transactionId }, hash: "edit-transaction" }}>{row.outcome}</Link> : row.outcome}</td>
                     </tr>
                   ))}
                 </tbody>

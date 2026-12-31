@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { getAccountImportMapping } from "@/lib/finance/account-import-mapping";
 import { resolveImportMonth } from "@/lib/finance/import-coverage";
+import { statementReview } from "@/lib/finance/import-review";
 import { parseImportMetadata } from "@/lib/finance/import";
 import { getReferenceData } from "@/lib/finance/queries";
 import { prisma } from "@/lib/prisma";
@@ -78,6 +79,8 @@ export default async function ImportPage({
   });
   const metadata = parseImportMetadata(activeImport?.rawMetadata ?? null);
 
+  const review = activeImport?.importStatus === "parsed" && metadata?.previewRows && params.mapping !== "1"
+    ? await statementReview(activeImport.sourceAccountId, metadata) : null;
   const existingMatches = metadata?.previewRows?.filter((row) => row.duplicate).length ?? 0;
   const ambiguous = metadata?.reconciliation?.rows.flatMap((row, index) => row.status === "ambiguous" ? [{ ...row, index }] : []) ?? [];
   const savedMapping = activeImport && metadata && activeImport.fileType !== "pdf" && !metadata.appliedMapping
@@ -200,6 +203,8 @@ export default async function ImportPage({
                   {metadata.error ? (
                     <>
                       <p className="text-sm text-destructive">{metadata.error}</p>
+                      {metadata.portfolioReport && <Link href={{ pathname: "/portfolio", query: { source: metadata.portfolioReport }, hash: "import" }}
+                        className="text-sm text-primary underline">Open Portfolio import</Link>}
                       {metadata.sourceSkipped ? receipt : null}
                     </>
                   ) : activeImport.importStatus === "imported" ? (
@@ -226,30 +231,6 @@ export default async function ImportPage({
                     <div className="space-y-4">
                       {receipt}
                       {rangeEditor}
-                      {!!metadata.categoryHints?.length && <details className="space-y-2 rounded-md border p-4 text-sm">
-                        <summary className="cursor-pointer font-medium">Category suggestions from history ({metadata.categoryHints.length})</summary>
-                        <ul className="space-y-2">
-                          {metadata.categoryHints.map((hint, index) => <li key={index}>
-                            {hint.date} · {hint.description} · {hint.category}
-                            <span className="text-muted-foreground"> ({hint.count} confirmed)</span>
-                          </li>)}
-                        </ul>
-                      </details>}
-                      {!!metadata.refundHints?.length && <details className="space-y-2 rounded-md border p-4 text-sm">
-                        <summary className="cursor-pointer font-medium">Possible refunds ({metadata.refundHints.length})</summary>
-                        <p className="text-muted-foreground">Compare these credits with their possible original purchases before confirming.</p>
-                        <ul className="space-y-2">
-                          {metadata.refundHints.map((hint, index) => <li key={index}>
-                            <p>{hint.date} · {hint.credit} · ₹{hint.amount.toFixed(2)}</p>
-                            <ul className="pl-4 text-muted-foreground">
-                              {hint.matches.map((match, matchIndex) => <li key={matchIndex}>
-                                {match.date} · {match.purchase} ({match.evidence})
-                              </li>)}
-                              {hint.count > hint.matches.length && <li>{hint.count - hint.matches.length} more matches</li>}
-                            </ul>
-                          </li>)}
-                        </ul>
-                      </details>}
                       {activeImport.fileType !== "pdf" && (
                         <Link href={{ pathname: "/import", query: { importId: activeImport.id, mapping: "1", month, batch: batchId ?? activeImport.batchId ?? undefined }, hash: "import-workspace" }} className="inline-block text-sm text-primary underline">Change column mapping</Link>
                       )}
@@ -258,6 +239,34 @@ export default async function ImportPage({
                         <input name="importId" type="hidden" value={activeImport.id} />
                         <input name="coverageMonth" type="hidden" value={month} />
                         <input name="batchId" type="hidden" value={batchId ?? activeImport.batchId ?? ""} />
+                        <input name="previewVersion" type="hidden" value={activeImport.updatedAt.toISOString()} />
+                        {!!review?.categories.length && <details open className="space-y-2">
+                          <summary className="cursor-pointer font-medium">Category suggestions ({review.categories.length})</summary>
+                          {review.categories.map(hint => <label key={hint.index} className="block space-y-1 text-sm">
+                            <span>{hint.date} · {hint.description}</span>
+                            <Select name={`category-${hint.index}`} defaultValue="">
+                              <option value="">Leave for later</option>
+                              <option value={hint.suggestion.id}>{hint.suggestion.name} (suggested from {hint.count} confirmed)</option>
+                              {review.options.filter(option => option.id !== hint.suggestion.id).map(option =>
+                                <option key={option.id} value={option.id}>{option.name}</option>)}
+                            </Select>
+                          </label>)}
+                        </details>}
+                        {!!review?.refunds.length && <details open className="space-y-2">
+                          <summary className="cursor-pointer font-medium">Possible refunds ({review.refunds.length})</summary>
+                          {review.refunds.map(hint => <label key={hint.key} className="block space-y-1 text-sm">
+                            <span>{hint.date} · {hint.credit} · ₹{hint.amount.toFixed(2)}</span>
+                            <Select name={`refund-${hint.key?.slice(4)}`} defaultValue="">
+                              <option value="">Keep current transaction type</option>
+                              {hint.matches.map(match => <option key={match.key} value={match.key}>
+                                Refund of {match.date} · {match.purchase} ({match.evidence})
+                              </option>)}
+                            </Select>
+                            {hint.count > hint.matches.length && <span className="text-muted-foreground">
+                              Showing {hint.matches.length} of {hint.count} matches
+                            </span>}
+                          </label>)}
+                        </details>}
                         {params.reconcile && <p role="status" className="text-sm">The statement needs another review before it can be confirmed.</p>}
                         {ambiguous.map(({ index, candidates }) => <label key={index} className="block space-y-1 text-sm">
                           <span>{metadata.previewRows?.[index]?.rawDescription} · choose a ledger match or confirm a separate transaction</span>

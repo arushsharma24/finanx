@@ -26,10 +26,7 @@ import {
 import { applyCategorizationRules, createMonthPeriod, normalizeCandidateTransaction } from "@/lib/finance";
 import { headlineMetrics, validTypeForDirection } from "@/lib/finance/contributions";
 import { categorizationQueueWhere } from "@/lib/finance/categorization-queue";
-import { categoryOptions } from "@/lib/finance/category-paths";
-import { confirmedCategoryHistory } from "@/lib/finance/category-context";
-import { scopedPayee } from "@/lib/finance/scoped-type-rules";
-import { statementRefundHints } from "@/lib/finance/refund-candidates";
+import { reviewImportRows, type ImportDecisions, type ImportWriteRow } from "@/lib/finance/import-review";
 import { reconcileStatement, statementRange } from "@/lib/finance/reconciliation";
 import { findScopedTypeRule } from "@/lib/finance/scoped-type-rules";
 import { resolveImportMonth } from "@/lib/finance/import-coverage";
@@ -369,19 +366,19 @@ export async function deleteRuleAction(formData: FormData) {
   redirect("/rules");
 }
 
-async function readStatement(file: File, fileType: NonNullable<ReturnType<typeof statementFileType>>) {
+async function readStatement(file: File, fileType: NonNullable<ReturnType<typeof statementFileType>>, password?: string) {
   let metadata: ImportMetadata = { headers: [], rows: [] };
   let endings: string[] = [];
   try {
     if (fileType === "pdf") {
       const { readCreditCardPdf } = await import("@/lib/finance/credit-card-pdf");
-      const parsed = await readCreditCardPdf(await file.arrayBuffer());
+      const parsed = await readCreditCardPdf(await file.arrayBuffer(), password);
       if (parsed) {
         metadata = { headers: ["Date", "Description", "Amount", "Direction"], rows: parsed.rows, sourceSkipped: parsed.skipped, sourceIssues: parsed.issues, pdfParsers: parsed.parsers };
         endings = parsed.endings;
         if (!parsed.rows.length) metadata.error = "No readable transactions were extracted from this PDF. Try a CSV or Excel export.";
       } else {
-        metadata.error = "Use an unlocked HDFC or ICICI credit-card statement PDF, or upload a CSV or Excel export.";
+        metadata.error = "Use an HDFC or ICICI credit-card statement PDF, or upload a CSV or Excel export.";
       }
     } else {
       metadata = await parseWorkbookFile(file);
@@ -390,13 +387,15 @@ async function readStatement(file: File, fileType: NonNullable<ReturnType<typeof
         endings = maskedStatementEndings((await file.slice(0, 16384).text()).split(/\r?\n/)
           .filter((line) => !/^\s*["']?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/.test(line)).join("\n"));
       }
-      if (!metadata.rows.length) metadata.error = "No transaction rows found.";
+      if (metadata.portfolioReport) metadata.error = "This is an INDmoney USD trades report. Import it under Portfolio.";
+      else if (!metadata.rows.length) metadata.error = "No transaction rows found.";
     }
     metadata.detectedMapping = detectColumnMapping(metadata.headers);
   } catch (error) {
-    metadata.error = error instanceof Error && error.name === "PasswordException"
-      ? "Use an unlocked copy of the PDF."
-      : "Could not read this statement file.";
+    if (fileType === "pdf" && error instanceof Error && error.name === "PasswordException") {
+      return { metadata, endings, needsPassword: true };
+    }
+    metadata.error = "Could not read this statement file.";
   }
   return { metadata, endings };
 }
@@ -442,7 +441,14 @@ export async function uploadBatchStatementAction(formData: FormData) {
     return { error: "This file was already uploaded with a different assignment." };
   }
 
-  const { metadata } = await readStatement(file, fileType);
+  const password = fileType === "pdf" ? formData.get("pdfPassword") : null;
+  const { metadata, needsPassword } = await readStatement(file, fileType, typeof password === "string" ? password : undefined);
+  if (needsPassword) {
+    return {
+      needsPassword: true,
+      error: password ? "The PDF password is incorrect. Try again." : "This PDF is password-protected. Enter its password to continue."
+    };
+  }
   const mapping = !metadata.error && (fileType !== "pdf"
     ? await getAccountImportMapping(sourceAccountId, fileType, metadata.headers) ?? metadata.detectedMapping
     : metadata.detectedMapping);
@@ -498,28 +504,12 @@ async function importPreviewData(metadata: ImportMetadata, mapping: ImportColumn
   });
 
   const reconciliation = reconcileStatement(previewRows, existingTransactions, range, {}, observations);
-  const newRows = previewRows.filter((_, index) => reconciliation.rows[index].status === "new");
-  const refundHints = statementRefundHints(newRows, existingTransactions);
-  const needsCategory = newRows.filter(row => row.type === "expense" && row.direction === "outflow" && !row.categoryId);
-  const categoryHints = [];
-  if (needsCategory.length) {
-    const options = categoryOptions(await prisma.category.findMany({
-      where: { active: true }, select: { id: true, name: true, parentCategoryId: true }
-    }));
-    const history = await confirmedCategoryHistory(account.id, new Map(options.map(({ id, name }) => [id, name])));
-    for (const row of needsCategory) {
-      const payee = scopedPayee(row.normalizedDescription);
-      const categories = payee ? history.get(payee) : undefined;
-      if (categories?.length !== 1) continue;
-      categoryHints.push({ date: row.date.slice(0, 10), description: row.rawDescription, ...categories[0] });
-    }
-  }
   return {
     importStatus: ImportStatus.parsed,
     errorCount: rowIssues.length + (metadata.sourceSkipped ?? 0),
     parsedTransactionCount: previewRows.length,
     duplicateCount: reconciliation.rows.filter((row) => row.status === "matched").length,
-    rawMetadata: serializeImportMetadata({ ...metadata, appliedMapping: mapping, previewRows: previewRows.map((row, index) => ({ ...row, duplicate: reconciliation.rows[index].status === "matched" })), rowIssues, reconciliation, refundHints, categoryHints })
+    rawMetadata: serializeImportMetadata({ ...metadata, appliedMapping: mapping, previewRows: previewRows.map((row, index) => ({ ...row, duplicate: reconciliation.rows[index].status === "matched" })), rowIssues, reconciliation })
   };
 }
 
@@ -583,13 +573,14 @@ export async function setStatementRangeAction(formData: FormData) {
   redirect(importWorkspacePath(id, formData));
 }
 
-async function confirmStatement(importId: string, includeDuplicates: boolean, readyOnly = false, choices: Record<number, string> = {}) {
+async function confirmStatement(importId: string, includeDuplicates: boolean, readyOnly = false, choices: Record<number, string> = {}, decisions?: ImportDecisions) {
   return prisma.$transaction(async (database) => {
     const statement = await database.statementImport.findUnique({ where: { id: importId } });
     if (!statement || statement.importStatus !== ImportStatus.parsed || (readyOnly && statement.errorCount > 0)) return null;
     const metadata = parseImportMetadata(statement.rawMetadata);
     const preview = metadata?.previewRows;
     if (!metadata || !preview?.length) return null;
+    if (decisions && statement.updatedAt.toISOString() !== decisions.updatedAt) return false;
     const range = statementRange(statement.rangeStart ?? "", statement.rangeEnd ?? "") ?? undefined;
     if (range && preview.some((row) => row.date.slice(0, 10) < range.start || row.date.slice(0, 10) > range.end)) return false;
 
@@ -610,13 +601,19 @@ async function confirmStatement(importId: string, includeDuplicates: boolean, re
     const skippedDuplicateIndexes = observations.map(({ index }) => index);
     const skipped = new Set(skippedDuplicateIndexes);
     const rules = await database.scopedTypeRule.findMany({ where: { accountId: statement.sourceAccountId } });
-    const rows = preview.flatMap(({ duplicate: _duplicate, dataRow: _dataRow, date, baseType, typeDecision: _decision, ...row }, index) => {
-      if (skipped.has(index)) return [];
+    const rows = new Map<number, ImportWriteRow>();
+    preview.forEach(({ duplicate: _duplicate, dataRow: _dataRow, date, baseType, typeDecision: _decision, ...row }, index) => {
+      if (skipped.has(index)) return;
       const candidate = { ...row, accountId: statement.sourceAccountId, type: baseType ?? row.type };
       const rule = findScopedTypeRule(candidate, rules);
-      return [{ ...candidate, type: rule?.type ?? candidate.type, typeDecision: rule ? `rule:${rule.id}` : null, date: new Date(date), sourceFileId: importId }];
+      rows.set(index, { ...candidate, type: rule?.type ?? candidate.type, typeDecision: rule ? `rule:${rule.id}` : null, date: new Date(date), sourceFileId: importId });
     });
-    if (rows.length) await database.transaction.createMany({ data: rows });
+    if (decisions && !await reviewImportRows(database, statement.sourceAccountId, rows, decisions)) return false;
+    const writes = [...rows.values()];
+    const independent = writes.filter(row => !row.refundExpenseId);
+    const linkedRefunds = writes.filter(row => row.refundExpenseId);
+    if (independent.length) await database.transaction.createMany({ data: independent });
+    if (linkedRefunds.length) await database.transaction.createMany({ data: linkedRefunds });
     const aliases = observations.filter(({ reason }) => reason !== "description");
     if (aliases.length) await database.statementRowObservation.createMany({ data: aliases.map(({ index, transactionId }) => ({
       statementId: importId, rowIndex: index, transactionId, accountId: statement.sourceAccountId,
@@ -627,7 +624,17 @@ async function confirmStatement(importId: string, includeDuplicates: boolean, re
       data: {
         importStatus: ImportStatus.imported, importedAt: new Date(),
         duplicateCount: skippedDuplicateIndexes.length,
-        rawMetadata: serializeImportMetadata({ ...metadata, reconciliation, confirmation: { skippedDuplicateIndexes, observations } })
+        rawMetadata: serializeImportMetadata({
+          ...metadata, reconciliation,
+          previewRows: preview.map((row, index) => {
+            const saved = decisions && rows.get(index);
+            return saved ? { ...row, type: saved.type, categoryId: saved.categoryId ?? null } : row;
+          }),
+          confirmation: {
+            skippedDuplicateIndexes, observations,
+            refunds: [...rows].flatMap(([index, row]) => row.refundExpenseId ? [{ index, purchaseId: row.refundExpenseId }] : [])
+          }
+        })
       }
     });
     return true;
@@ -641,7 +648,14 @@ export async function confirmImportAction(formData: FormData) {
   const importId = formString(formData, "importId");
   const choices = Object.fromEntries([...formData].flatMap(([key, value]) =>
     /^match-\d+$/.test(key) && typeof value === "string" ? [[Number(key.slice(6)), value]] : []));
-  const ok = await confirmStatement(importId, formBoolean(formData, "includeDuplicates"), false, choices);
+  const readSelections = (field: string) => Object.fromEntries([...formData].flatMap(([key, value]) =>
+    key.startsWith(field) && /^\d+$/.test(key.slice(field.length)) && typeof value === "string" && value
+      ? [[Number(key.slice(field.length)), value]] : []));
+  const categories = readSelections("category-");
+  const refunds = readSelections("refund-");
+  const decisions = Object.keys(categories).length || Object.keys(refunds).length
+    ? { categories, refunds, updatedAt: formString(formData, "previewVersion") } : undefined;
+  const ok = await confirmStatement(importId, formBoolean(formData, "includeDuplicates"), false, choices, decisions);
   revalidateCorePages();
   const target = importWorkspacePath(importId, formData);
   redirect(ok ? target : target.replace("#", "&reconcile=1#") as Route);

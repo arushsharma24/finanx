@@ -26,7 +26,7 @@ export type NormalizedCandidateTransaction = {
   confidence: ConfidenceLevel;
 };
 
-export type TransactionWithRelations = Omit<Transaction, "typeDecision" | "investmentDestination" | "isOneOff"> & Pick<Partial<Transaction>, "typeDecision" | "investmentDestination" | "isOneOff"> & {
+export type TransactionWithRelations = Omit<Transaction, "typeDecision" | "investmentDestination" | "isOneOff" | "refundExpenseId"> & Pick<Partial<Transaction>, "typeDecision" | "investmentDestination" | "isOneOff" | "refundExpenseId"> & {
   account: Account;
   category: Category | null;
   splitSettlements?: TransactionWithRelations[];

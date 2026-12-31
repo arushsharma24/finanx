@@ -2,9 +2,13 @@ import { Prisma, type PortfolioEntry } from "@prisma/client";
 
 import { isUsd } from "./destinations";
 import { toPaise } from "./contributions";
+import { getOnlineQuotes, marketDay } from "./portfolio-quotes";
 import { prisma } from "@/lib/prisma";
 
-export type Activity = Pick<PortfolioEntry, "source" | "instrument" | "action" | "date" | "units" | "price" | "usdInr">;
+export type Activity = Pick<PortfolioEntry, "source" | "instrument" | "action" | "date" | "units" | "price" | "usdInr"> & {
+  provider?: string;
+  fxDay?: string;
+};
 
 export function positionKey(source: string, instrument: string) {
   return source + "/" + instrument.trim().replace(/\s+/g, " ").toUpperCase();
@@ -67,5 +71,26 @@ export async function getPortfolio(through: Date) {
     source: "funds", instrument: a.fund, date: a.allottedOn ?? a.contribution.date,
     action: "buy", units: a.units, price: a.nav, usdInr: null, transactionId: a.contributionId, id: a.id
   }));
-  return { entries, manual, ...portfolioAt([...entries, ...manual], through) };
+  const activity = [...entries, ...manual];
+  const portfolio = portfolioAt(activity, through);
+  const now = new Date();
+  const day = through.toISOString().slice(0, 10);
+  if (day !== marketDay(now)) return { entries, manual, ...portfolio };
+
+  const holdings = portfolio.holdings.filter((holding) => !holding.missingUnits && !holding.incompleteHistory);
+  const prices = await getOnlineQuotes(holdings, day, now);
+  const online = holdings.flatMap(({ source, instrument, quote }, index): Activity[] => {
+    const price = prices[index];
+    if (!price || (quote && quote.date.toISOString().slice(0, 10) >= price.day)) return [];
+    if (isUsd(source) && !price.fx && quote?.usdInr) return [];
+    return [{
+      source, instrument, action: "quote", units: null,
+      date: new Date(price.day),
+      price: new Prisma.Decimal(price.value),
+      usdInr: price.fx ? new Prisma.Decimal(price.fx.value) : null,
+      provider: price.provider,
+      fxDay: price.fx?.day
+    }];
+  });
+  return { entries, manual, ...(online.length ? portfolioAt([...activity, ...online], through) : portfolio) };
 }

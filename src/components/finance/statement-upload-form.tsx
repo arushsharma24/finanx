@@ -19,6 +19,8 @@ type Entry = {
   reason?: string;
   checking: boolean;
   error?: string;
+  needsPassword?: boolean;
+  password?: string;
   importId?: string;
 };
 
@@ -94,12 +96,16 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
         form.set("entry", String(entry.key));
         form.set("file", entry.file);
         form.set("sourceAccountId", entry.accountId);
+        if (entry.password) form.set("pdfPassword", entry.password);
         const result = await uploadBatchStatementAction(form).catch(() => ({ error: "Upload failed. Try again." }));
         if (result.error) {
           failed = true;
-          update(entry.key, (current) => ({ ...current, error: result.error }));
+          update(entry.key, (current) => ({
+            ...current, password: undefined, needsPassword: current.needsPassword || ("needsPassword" in result && result.needsPassword),
+            error: result.error
+          }));
         } else if ("id" in result) {
-          update(entry.key, (current) => ({ ...current, importId: result.id, error: undefined }));
+          update(entry.key, (current) => ({ ...current, password: undefined, needsPassword: false, importId: result.id, error: undefined }));
         }
       }
       if (!failed) {
@@ -119,7 +125,7 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
   }
 
   const remaining = entries.filter((entry) => !entry.importId);
-  const ready = remaining.length > 0 && remaining.every((entry) => entry.accountId && !fileError(entry.file));
+  const ready = remaining.length > 0 && remaining.every((entry) => entry.accountId && !fileError(entry.file) && (!entry.needsPassword || entry.password));
   const uploaded = entries.filter((entry) => entry.importId).length;
 
   return (
@@ -167,10 +173,18 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
               <li key={entry.key} className="grid items-center gap-2 p-3 sm:grid-cols-[1fr_1fr_auto]">
                 <div className="min-w-0 text-sm">
                   <p className="break-all font-medium">{entry.file.name}</p>
-                  {entry.error && <p className="text-destructive">{entry.error}</p>}
+                  {entry.error && <p role="alert" className="text-destructive">{entry.error}</p>}
+                  {entry.needsPassword && <label className="mt-2 block max-w-xs space-y-1">
+                    <span>PDF password for {entry.file.name}</span>
+                    <Input type="password" autoComplete="off" value={entry.password ?? ""} disabled={uploading}
+                      onChange={(event) => {
+                        const password = event.target.value;
+                        update(entry.key, (current) => ({ ...current, password }));
+                      }} />
+                  </label>}
                   {entry.checking && <p className="text-muted-foreground">Checking for an account match…</p>}
                   {entry.reason && <p className="text-muted-foreground">Suggested · {entry.reason}</p>}
-                  {!entry.importId && !uploading && !fileError(entry.file) && statementFileType(entry.file.name) === "pdf" && <StatementHint file={entry.file} onAccount={({ accountId, reason }) =>
+                  {!entry.importId && !entry.needsPassword && !uploading && !fileError(entry.file) && statementFileType(entry.file.name) === "pdf" && <StatementHint file={entry.file} onAccount={({ accountId, reason }) =>
                     update(entry.key, current => ({ ...current, accountId, reason, checking: false }))} />}
                   {entry.importId && <p className="text-muted-foreground">Uploaded</p>}
                 </div>

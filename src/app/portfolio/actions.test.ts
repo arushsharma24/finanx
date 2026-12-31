@@ -105,3 +105,32 @@ it("recognizes a statement's covered month even with no new transactions in that
   const coverage = await getDashboardCoverage(["2026-09"], []);
   expect(coverage.get("2026-09")?.find((account) => account.id === file.sourceAccountId)?.status).toBe("unreviewed");
 });
+
+it("remembers an edited layout and reuses it when the header and footer move", async () => {
+  const upload = (rows: string[]) => {
+    const form = new FormData();
+    form.set("source", "indmoney");
+    form.set("file", new File([rows.join("\n")], "broker.csv"));
+    return form;
+  };
+  const headers = "Executed,Security,Intent,Shares filled,Fill price";
+  const first = upload(["Broker report", headers, "2026-12-01,XYZ,Buy,2,50", "End of trades", "Footer"]);
+  const mapping = { date: 0, instrument: 1, action: 2, units: 3, price: 4 };
+  const layout = { sheet: "Sheet1", headerRow: 2, mapping, lastRow: 3, stopAt: "End of trades" };
+  const count = await prisma.portfolioEntry.count();
+  expect((await submitActivity(first, undefined, layout, "inspect")).layout?.columns).toHaveLength(5);
+  expect((await submitActivity(first, undefined, { ...layout, stopAt: "" }, "remember")).error).toContain("Last data row");
+  expect(await submitActivity(first, undefined, layout, "remember")).toMatchObject({ remembered: true });
+  expect(await prisma.portfolioEntry.count()).toBe(count);
+
+  const second = upload([
+    "Broker report", "More summary information", headers, "2026-12-02,XYZ,Buy,1,51",
+    "2026-12-03,XYZ,Sell,1,52", "End of trades", "Footer"
+  ]);
+  const preview = await submitActivity(second);
+  expect(preview.layout).toMatchObject({ headerRow: 3, saved: true });
+  expect(preview.preview).toHaveLength(2);
+  expect(await submitActivity(second, preview.token)).toEqual({ saved: 2 });
+  expect((await submitActivity(upload(["Broker report", headers.replace("Executed", "New date"), "2026-12-04,XYZ,Buy,1,50"]))).layout)
+    .toMatchObject({ saved: false, unmatched: true });
+});
