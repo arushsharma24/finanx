@@ -2,7 +2,9 @@ import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import officeCrypto from "officecrypto-tool";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { utils, write } from "xlsx";
 
 import { confirmImportAction, uploadBatchStatementAction } from "@/app/actions";
 import { parseImportMetadata } from "@/lib/finance/import";
@@ -34,23 +36,36 @@ afterAll(async () => {
   rmSync(join(tmpdir(), path), { force: true });
 });
 
-it("retries a protected card PDF on the same upload without storing the password", async () => {
-  const account = await prisma.account.create({ data: { name: "Protected PDF test card", type: "credit_card" } });
-  const pdf = readFileSync(new URL("./fixtures/protected-card.pdf", import.meta.url));
+it.each([
+  { filename: "protected-card.pdf", accountType: "credit_card", password: " test-pdf-password " },
+  { filename: "protected-bank.xlsx", accountType: "bank_account", password: " test-workbook-password " }
+] as const)("retries $filename on the same upload without storing the password", async ({ filename, accountType, password }) => {
+  const account = await prisma.account.create({ data: { name: "Protected statement test account", type: accountType } });
+  let data: Uint8Array<ArrayBuffer>;
+  if (filename.endsWith(".pdf")) {
+    data = readFileSync(new URL("./fixtures/protected-card.pdf", import.meta.url));
+  } else {
+    const workbook = utils.book_new();
+    utils.book_append_sheet(workbook, utils.aoa_to_sheet([
+      ["Date", "Description", "Debit", "Credit"],
+      ["2026-11-29", "Test Coffee Shop", 42, ""]
+    ]), "Statement");
+    const xlsx: Buffer = write(workbook, { type: "buffer", bookType: "xlsx" });
+    data = Uint8Array.from(officeCrypto.encrypt(xlsx, { password }));
+  }
   const upload = new FormData();
   const id = crypto.randomUUID();
   upload.set("batchId", id);
   upload.set("entry", "1");
   upload.set("sourceAccountId", account.id);
-  upload.set("file", new File([pdf], "protected-card.pdf"));
+  upload.set("file", new File([data], filename));
 
   await expect(uploadBatchStatementAction(upload)).resolves.toMatchObject({ needsPassword: true, error: expect.stringContaining("password-protected") });
-  upload.set("pdfPassword", "wrong");
+  upload.set("statementPassword", "wrong");
   await expect(uploadBatchStatementAction(upload)).resolves.toMatchObject({ needsPassword: true, error: expect.stringContaining("incorrect") });
   expect(await prisma.statementImport.count({ where: { batchId: id } })).toBe(0);
 
-  const password = " test-pdf-password ";
-  upload.set("pdfPassword", password);
+  upload.set("statementPassword", password);
   await expect(uploadBatchStatementAction(upload)).resolves.toEqual({ id: id + "-1" });
   const statement = await prisma.statementImport.findUniqueOrThrow({ where: { id: id + "-1" } });
   expect(statement).toMatchObject({ importStatus: "parsed", parsedTransactionCount: 1 });

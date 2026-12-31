@@ -20,6 +20,8 @@ import {
   parseWorkbookFile,
   readImportMapping,
   serializeImportMetadata,
+  workbookPasswordRequired,
+  workbookPasswordIncorrect,
   type ImportMetadata,
   type ImportColumnMapping
 } from "@/lib/finance/import";
@@ -381,7 +383,7 @@ async function readStatement(file: File, fileType: NonNullable<ReturnType<typeof
         metadata.error = "Use an HDFC or ICICI credit-card statement PDF, or upload a CSV or Excel export.";
       }
     } else {
-      metadata = await parseWorkbookFile(file);
+      metadata = await parseWorkbookFile(file, password);
       if (fileType === "csv") {
         // Card numbers are printed in the statement headings, before the transaction data.
         endings = maskedStatementEndings((await file.slice(0, 16384).text()).split(/\r?\n/)
@@ -392,8 +394,14 @@ async function readStatement(file: File, fileType: NonNullable<ReturnType<typeof
     }
     metadata.detectedMapping = detectColumnMapping(metadata.headers);
   } catch (error) {
-    if (fileType === "pdf" && error instanceof Error && error.name === "PasswordException") {
-      return { metadata, endings, needsPassword: true };
+    if (error instanceof Error && (
+      (fileType === "pdf" && error.name === "PasswordException")
+      || (file.name.toLowerCase().endsWith(".xlsx") && [workbookPasswordRequired, workbookPasswordIncorrect].includes(error.message))
+    )) {
+      return {
+        metadata, endings,
+        passwordError: password ? "The password is incorrect. Try again." : "This file is password-protected. Enter its password to continue."
+      };
     }
     metadata.error = "Could not read this statement file.";
   }
@@ -441,13 +449,10 @@ export async function uploadBatchStatementAction(formData: FormData) {
     return { error: "This file was already uploaded with a different assignment." };
   }
 
-  const password = fileType === "pdf" ? formData.get("pdfPassword") : null;
-  const { metadata, needsPassword } = await readStatement(file, fileType, typeof password === "string" ? password : undefined);
-  if (needsPassword) {
-    return {
-      needsPassword: true,
-      error: password ? "The PDF password is incorrect. Try again." : "This PDF is password-protected. Enter its password to continue."
-    };
+  const password = formData.get("statementPassword");
+  const { metadata, passwordError } = await readStatement(file, fileType, typeof password === "string" ? password : undefined);
+  if (passwordError) {
+    return { needsPassword: true, error: passwordError };
   }
   const mapping = !metadata.error && (fileType !== "pdf"
     ? await getAccountImportMapping(sourceAccountId, fileType, metadata.headers) ?? metadata.detectedMapping

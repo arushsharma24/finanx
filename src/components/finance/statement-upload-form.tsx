@@ -96,7 +96,7 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
         form.set("entry", String(entry.key));
         form.set("file", entry.file);
         form.set("sourceAccountId", entry.accountId);
-        if (entry.password) form.set("pdfPassword", entry.password);
+        if (entry.password) form.set("statementPassword", entry.password);
         const result = await uploadBatchStatementAction(form).catch(() => ({ error: "Upload failed. Try again." }));
         if (result.error) {
           failed = true;
@@ -175,7 +175,7 @@ export function StatementUploadForm({ accounts, month, initialAccountId = "" }: 
                   <p className="break-all font-medium">{entry.file.name}</p>
                   {entry.error && <p role="alert" className="text-destructive">{entry.error}</p>}
                   {entry.needsPassword && <label className="mt-2 block max-w-xs space-y-1">
-                    <span>PDF password for {entry.file.name}</span>
+                    <span>Password for {entry.file.name}</span>
                     <Input type="password" autoComplete="off" value={entry.password ?? ""} disabled={uploading}
                       onChange={(event) => {
                         const password = event.target.value;

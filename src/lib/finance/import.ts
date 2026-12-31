@@ -55,18 +55,26 @@ export type ImportMetadata = {
   error?: string;
 };
 
-export async function parseWorkbookFile(file: File): Promise<RawImportData & Pick<ImportMetadata, "portfolioReport">> {
+export const workbookPasswordRequired = "File is password-protected";
+export const workbookPasswordIncorrect = "The password is incorrect";
+
+export async function parseWorkbookFile(file: File, password?: string): Promise<RawImportData & Pick<ImportMetadata, "portfolioReport">> {
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
   if (file.name.toLowerCase().endsWith(".csv")) {
     const hdfc = parseHdfcBilledCsv(buffer.toString("utf8"));
     if (hdfc) return hdfc;
   }
-  const workbook = read(buffer, {
-    cellDates: true,
-    raw: true,
-    type: "buffer"
-  });
+  const readWorkbook = (data: Buffer) => read(data, { cellDates: true, raw: true, type: "buffer" });
+  let workbook;
+  try {
+    workbook = readWorkbook(buffer);
+  } catch (error) {
+    if (!password || !file.name.toLowerCase().endsWith(".xlsx")
+      || !(error instanceof Error) || error.message !== workbookPasswordRequired) throw error;
+    const { default: officeCrypto } = await import("officecrypto-tool");
+    workbook = readWorkbook(await officeCrypto.decrypt(buffer, { password }));
+  }
 
   let firstSheet: RawImportData | undefined;
   for (const name of workbook.SheetNames) {

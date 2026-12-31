@@ -22,7 +22,7 @@ Open [localhost:3000](http://127.0.0.1:3000).
 ## Review a month
 
 1. **Accounts** — Add your bank accounts and credit cards.
-2. **Import** — Upload CSV or Excel statements, or HDFC and ICICI credit-card PDFs. If a PDF asks for a password, enter it beside the file and choose **Upload and review** again. Finanx uses it for that attempt and does not save it. Check the preview, confirm the import, and review monthly statement coverage. The receipt shows debit and credit totals, duplicates, and why rows were skipped. Its ledger link includes every month covered by the import.
+2. **Import** — Upload CSV or Excel statements, or HDFC and ICICI credit-card PDFs. If a PDF or .xlsx file asks for a password, enter it beside the file and choose **Upload and review** again. Finanx uses it for that attempt and does not save it. Check the preview, confirm the import, and review monthly statement coverage. The receipt shows debit and credit totals, duplicates, and why rows were skipped. Its ledger link includes every month covered by the import.
 3. **Review** — Resolve items that change your totals, such as card repayments and investment contributions. Categorize purchases when you want a more detailed breakdown.
 4. **Overview** — Compare all recorded activity or choose **Same sources** to compare accounts with statement or transaction evidence in both months. Click Earned, Spent or Invested to see the transactions behind the total. Coverage indicators show which totals are still partial. Switch to **Year** or **5 years** for a longer view.
 5. **Transactions** — Filter or edit entries and group totals by category, account or other dimensions. **Uncategorized** and low-confidence entries have separate filters. Totals cover all matching rows across pages.
