@@ -9,6 +9,12 @@ const cardBill = /\b(?:credit card (?:payment|bill|repayment)|cc (?:payment|bill
 const SPLIT_SETTLEMENT = /\b(?:splitwise|split settlement|split reimbursement)\b/;
 const REFUNDS = /\b(?:refund|chargeback|reversal|surcharge waiver)\b/;
 
+export function isDividendDescription(description: string) {
+  return /\bdividends?\b/i.test(description)
+    || (/\bcemtex[\s/-]+dep\b/i.test(description) && /\bdiv\b|(?:fnl|fin|int)div(?=\b|\d)/i.test(description))
+    || /\b(?:final|fin|fnl|interim|intm)\s+div\b/i.test(description);
+}
+
 export function normalizeDescription(description: string) {
   return description
     .trim()
@@ -41,6 +47,7 @@ export function detectTransactionType(input: {
   }
   if (SPLIT_SETTLEMENT.test(description)) return TransactionType.split_settlement;
   if (inflow && REFUNDS.test(description)) return TransactionType.refund;
+  if (inflow && !card && isDividendDescription(description)) return TransactionType.income;
   if (input.accountType !== AccountType.credit_card && INVESTMENTS.test(description)) return TransactionType.investment;
   if (inflow && input.accountType === AccountType.credit_card) return TransactionType.unknown;
   if (inflow && /\b(?:reimbursement|expense claim)\b/.test(description)) return TransactionType.reimbursement;

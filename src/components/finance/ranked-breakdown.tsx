@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import type { HeadlineMetric } from "@/lib/finance/contributions";
 import { dashboardMetrics } from "@/lib/finance/dashboard";
+import { dividendGroup } from "@/lib/finance/month-comparison";
 import { formatCurrency } from "@/lib/utils";
 
 export function RankedBreakdown({ groups, metric, query, compact = false }: {
@@ -12,6 +13,11 @@ export function RankedBreakdown({ groups, metric, query, compact = false }: {
 }) {
   const max = Math.abs(groups[0]?.[1] ?? 0) || 1;
   const color = dashboardMetrics.find((item) => item.key === metric)?.color;
+  const visible = groups.slice(0, compact ? 3 : 5);
+  if (compact && metric === "earned") {
+    const dividends = groups.slice(3).find(([label]) => label === dividendGroup);
+    if (dividends) visible.push(dividends);
+  }
   const list = (rows: typeof groups) => rows.map(([label, paise]) => (
     <Link key={label} className="group block min-w-0 space-y-1 py-1.5"
       href={{ pathname: "/transactions", query: { ...query, metric, bucket: label }, hash: "activity" }}>
@@ -26,7 +32,7 @@ export function RankedBreakdown({ groups, metric, query, compact = false }: {
     </Link>
   ));
   return <div className={compact ? "text-xs" : "text-sm"}>
-    {list(groups.slice(0, compact ? 3 : 5))}
+    {list(visible)}
     {!compact && groups.length > 5 && <details>
       <summary className="mt-2 cursor-pointer font-medium text-primary">Show {groups.length - 5} more</summary>
       {list(groups.slice(5))}

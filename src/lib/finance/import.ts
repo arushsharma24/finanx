@@ -5,7 +5,7 @@ import { applyCategorizationRules } from "./categorization";
 import { findScopedTypeRule } from "./scoped-type-rules";
 import type { Reconciliation } from "./reconciliation";
 import { buildTransactionFingerprint } from "./duplicates";
-import { normalizeCandidateTransaction, normalizeDescription } from "./normalize";
+import { isDividendDescription, normalizeCandidateTransaction, normalizeDescription } from "./normalize";
 import { isIndmoneyTradesHeader } from "./portfolio-import";
 import { importMappingFields, type ImportColumnMapping } from "./import-columns";
 
@@ -230,6 +230,7 @@ type ImportPreviewParams = {
   accountType?: AccountType;
   rules: CategorizationRule[];
   scopedRules?: ScopedTypeRule[];
+  dividendCategoryId?: string;
   existingTransactions: ExistingImportTransaction[];
 };
 
@@ -333,6 +334,9 @@ export function inspectImportRows(params: ImportPreviewParams) {
       );
 
       const typeRule = findScopedTypeRule({ ...normalized, accountId: params.accountId }, params.scopedRules ?? []);
+      const type = typeRule?.type ?? normalized.type;
+      const dividendCategoryId = type === TransactionType.income && normalized.direction === TransactionDirection.inflow
+        && isDividendDescription(normalized.normalizedDescription) ? params.dividendCategoryId : undefined;
       return {
         baseType: normalized.type,
         typeDecision: typeRule ? `rule:${typeRule.id}` : null,
@@ -343,10 +347,10 @@ export function inspectImportRows(params: ImportPreviewParams) {
         rawDescription: normalized.rawDescription,
         merchantName: normalized.merchantName ?? null,
         normalizedDescription: normalized.normalizedDescription,
-        type: typeRule?.type ?? normalized.type,
+        type,
         confidence: suggested ? ConfidenceLevel.high : normalized.confidence,
         duplicate: false,
-        categoryId: suggested?.categoryId ?? null,
+        categoryId: suggested?.categoryId ?? dividendCategoryId ?? null,
         subcategory: suggested?.subcategory ?? null
       } satisfies ImportPreviewRow;
     })

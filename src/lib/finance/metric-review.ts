@@ -1,4 +1,5 @@
 import { headlineMetrics, validTypeForDirection, type HeadlineMetric } from "./contributions";
+import { isDividendDescription } from "./normalize";
 import { formatMonthValue } from "./period";
 import type { TypeProposal } from "./type-review";
 import type { SummaryInput } from "./types";
@@ -17,7 +18,8 @@ export function purposeQuestion(row: SummaryInput["transactions"][number]): { re
     };
   }
   if (row.type === "income" && !row.typeDecision && /\b(?:upi|imps|neft|rtgs|transfer)\b/i.test(row.normalizedDescription)
-    && !/\b(?:salary|payroll|interest|bonus)\b/i.test(row.normalizedDescription)) {
+    && !/\b(?:salary|payroll|interest|bonus)\b/i.test(row.normalizedDescription)
+    && !isDividendDescription(row.normalizedDescription)) {
     return { reason: "Bank transfer recorded as income. Confirm what it was for.", metrics: ["earned"] };
   }
   return null;

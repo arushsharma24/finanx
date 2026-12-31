@@ -1,6 +1,27 @@
 import { expect, it } from "vitest";
 import { buildImportPreview, detectColumnMapping, inspectImportRows, parseWorkbookFile, summarizeImportMonths } from "./import";
 
+it("imports clear dividend inflows as income without treating debits or reversals as income", () => {
+  const headers = ["Date", "Description", "Debit", "Credit"];
+  const preview = buildImportPreview({
+    rawData: { headers, rows: [
+      ["03/12/2026", "NEFT ZERODHA DIVIDEND", "", "200"],
+      ["03/12/2026", "CEMTEX DEP ACHCR EXAMPLE FIN DIV 123", "", "100"],
+      ["03/12/2026", "UPI DIVIDEND", "", "50"],
+      ["03/12/2026", "DIVIDEND REVERSAL", "", "50"],
+      ["03/12/2026", "DIVIDEND ADJUSTMENT", "10", ""]
+    ] },
+    mapping: detectColumnMapping(headers),
+    accountId: "bank",
+    accountType: "bank_account",
+    dividendCategoryId: "dividends",
+    rules: [],
+    existingTransactions: []
+  });
+  expect(preview.map(({ type }) => type)).toEqual(["income", "income", "income", "refund", "expense"]);
+  expect(preview.map(({ categoryId }) => categoryId)).toEqual(["dividends", "dividends", "dividends", null, null]);
+});
+
 it("uses day-first bank dates, preserves credit direction, and keeps NEFT payments in the ledger", () => {
   const headers = ["Txn Date", "Narration", "Withdrawal Amt", "Deposit Amt"];
   const preview = buildImportPreview({

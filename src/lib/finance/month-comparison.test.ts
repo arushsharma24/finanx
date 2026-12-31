@@ -39,3 +39,17 @@ it("ranks groups by net impact while preserving refunds, bonuses and withdrawals
   expect(rankedGroups(rows, "spent")).toEqual([["Housing", 100], ["Food", 50]]);
   expect(rankedGroups(rows, "invested")).toEqual([["Indian stocks · Zerodha", 125]]);
 });
+
+it("groups dividend credits by their original narration and compares them across months", () => {
+  const prior = { sources: [bank], contributions: [income("NEFT Dividend FY 2026", 100)] };
+  const current = { sources: [bank], contributions: [
+    { ...income("Company payout", 250), description: "CEMTEX DEP ACHCR Example Co FIN DIV 123" },
+    { ...income("CEMTEX DEP ACHCR Example Co", 25), category: "Dividends" },
+    income("NEFT Interim Dividend", 50),
+    income("NEFT Division Services", 400),
+    { ...income("Dividend reversal", 900), metric: "spent" as const }
+  ] };
+  expect(rankedGroups(current.contributions, "earned")).toEqual([["Bank credits", 400], ["Dividends", 325]]);
+  expect(compareMonths(current, prior, "earned", "recorded").groups)
+    .toContainEqual({ label: "Dividends", current: 325, prior: 100, change: 225 });
+});

@@ -1,10 +1,12 @@
 import type { Contribution, HeadlineMetric } from "./contributions";
 import { investmentGroup } from "./destinations";
 import type { SourceEvidence } from "./import-coverage";
+import { isDividendDescription } from "./normalize";
 import { createMonthPeriod, formatMonthValue } from "./period";
 
 export type ComparisonBasis = "recorded" | "same";
 export type ContributionGroup = "default" | "merchant" | "account";
+export const dividendGroup = "Dividends";
 
 export function previousMonth(month: string) {
   const date = createMonthPeriod(month).startDate;
@@ -18,6 +20,8 @@ export function contributionGroup(row: Contribution, metric: HeadlineMetric, gro
   if (metric === "spent") return row.category ?? (row.source === "summary" ? "Summary adjustment" : "Uncategorized");
   const description = [row.label, row.description].join(" ");
   if (metric === "invested") return investmentGroup(row.destination, description);
+  if (row.category?.toLowerCase() === dividendGroup.toLowerCase()
+    || isDividendDescription(row.label) || (row.description && isDividendDescription(row.description))) return dividendGroup;
   if (/\b(?:bonus|incentive)\b/i.test(description)) return "Bonus";
   if (/\b(?:salary|payroll)\b/i.test(description)) return "Salary";
   if (/\b(?:interest|int pd)\b/i.test(description)) return "Interest";

@@ -159,6 +159,9 @@ export async function MetricTransactions({ metric, params }: {
                         {row.source === "transaction" && (
                           <Link className="text-primary underline" href={{ pathname: "/review", query: { month: formatMonthValue(row.date), transaction: row.id } }}>Change type</Link>
                         )}
+                        {row.source === "transaction" && metric === "earned" && (
+                          <Link className="text-primary underline" href={{ pathname: "/transactions", query: { month: formatMonthValue(row.date), edit: row.id }, hash: "edit-transaction" }}>Edit category</Link>
+                        )}
                         {row.source === "transaction" && row.type === "investment" &&
                           <Link className="text-primary underline" href={`/transactions/investments/${row.id}`}>Holdings & links</Link>}
                       </div>

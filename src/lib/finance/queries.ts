@@ -195,6 +195,17 @@ function parseLedgerAmount(value?: string) {
   if (amount.gte(0) && amount.lte(999999999999999) && amount.decimalPlaces() <= 2) return amount;
 }
 
+export function ledgerDescriptionFilter(query: string): Prisma.TransactionWhereInput {
+  return {
+    OR: [
+      { displayName: { contains: query } },
+      { rawDescription: { contains: query } },
+      { normalizedDescription: { contains: query } },
+      { merchantName: { contains: query } }
+    ]
+  };
+}
+
 export async function getTransactionList(filters: {
   month?: string | null;
   allDates?: boolean;
@@ -255,16 +266,7 @@ export async function getTransactionList(filters: {
   }
 
   const query = filters.search?.trim();
-  if (query) {
-    where.AND = {
-      OR: [
-        { displayName: { contains: query } },
-        { rawDescription: { contains: query } },
-        { normalizedDescription: { contains: query } },
-        { merchantName: { contains: query } }
-      ]
-    };
-  }
+  if (query) where.AND = ledgerDescriptionFilter(query);
 
   const pageSize = 50;
   const totals = await prisma.transaction.findMany({
