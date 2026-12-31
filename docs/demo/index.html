@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Explore Finanx with a fictional ledger. Compare months, trace cash flow and review transactions.">
+  <meta name="description" content="Explore Finanx with a fictional ledger. Review a statement, compare months, and try a guided ledger chat.">
   <title>Finanx · Interactive demo</title>
   <link rel="icon" href="./finanx-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./demo.css">
@@ -18,15 +18,17 @@
       </a>
       <nav aria-label="Main navigation">
         <a href="#overview">Overview</a>
+        <a href="#chat">Chat</a>
         <a href="#portfolio">Portfolio</a>
         <a href="#transactions">Transactions</a>
+        <a href="#import">Import</a>
         <a href="#review">Review</a>
       </nav>
       <a class="source" href="https://github.com/arushsharma24/finanx">View source on GitHub ↗</a>
     </aside>
     <main>
       <div class="toolbar">
-        <p>Interactive demo · Fictional data</p>
+        <p class="demo-label">Interactive demo <span>Fictional data</span></p>
         <div class="controls">
           <label for="month">Month</label>
           <select id="month">
@@ -37,7 +39,7 @@
         </div>
       </div>
       <p id="status" class="sr-only" role="status"></p>
-      <div id="view"></div>
+      <div id="view" tabindex="-1"></div>
       <noscript><p>Enable JavaScript to explore the sample ledger.</p></noscript>
       <template id="ledger">
         <section class="card panel">
@@ -47,11 +49,14 @@
             <label>Type <select name="type">
               <option value="">All types</option>
               <option>Income</option><option>Expense</option><option>Refund</option>
-              <option>Investment</option><option>Transfer</option>
+              <option>Investment</option><option>Transfer</option><option>Unknown</option>
             </select></label>
             <label>Account <select name="account">
               <option value="">All accounts</option>
               <option>Salary account</option><option>Rewards card</option>
+            </select></label>
+            <label>Category <select name="category">
+              <option value="">All categories</option>
             </select></label>
           </div>
           <p class="results" role="status"></p>
