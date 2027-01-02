@@ -1,4 +1,4 @@
-import { categoryLabel, categoryPaths } from "@/lib/finance/category-paths";
+import { categoriesForType, categoryLabel, typedCategoryOptions } from "@/lib/finance/category-paths";
 import Link from "next/link";
 import { categorizationQueueWhere } from "@/lib/finance/categorization-queue";
 import { CategorizeQueue } from "@/components/finance/categorize-queue";
@@ -48,7 +48,7 @@ export default async function CategorizePage({ searchParams }: { searchParams: P
               <CategorizeQueue
                 key={transaction.id}
                 canSkip={queueCount > 1}
-                categories={categoryPaths(categories).map(({ id, path }) => ({ id, name: path }))}
+                categories={categoriesForType(typedCategoryOptions(categories), transaction.type)}
                 transaction={{
                   id: transaction.id,
                   date: transaction.date,

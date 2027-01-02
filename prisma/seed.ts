@@ -98,6 +98,7 @@ async function main() {
       categoryByName.set(path, category);
     }
   }
+  await prisma.category.create({ data: { name: "Dividends", transactionType: TransactionType.income } });
   const accountByName = new Map(accountRecords.map((account) => [account.name, account]));
 
   await Promise.all(

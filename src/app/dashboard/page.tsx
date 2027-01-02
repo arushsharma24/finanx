@@ -1,7 +1,9 @@
+import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 
 import { CashFlowChart } from "@/components/finance/cash-flow-chart";
-import { DashboardCharts } from "@/components/finance/dashboard-charts";
+import { TopMerchants } from "@/components/finance/top-merchants";
+import { LargestTransactions } from "@/components/finance/largest-transactions";
 import { MonthlyChanges } from "@/components/finance/month-comparison";
 import { RankedBreakdown } from "@/components/finance/ranked-breakdown";
 import { contributionGroup, previousMonth, rankedGroups } from "@/lib/finance/month-comparison";
@@ -13,7 +15,6 @@ import { MonthPicker } from "@/components/finance/month-picker";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { categoryLabel } from "@/lib/finance/category-paths";
 import { dashboardMetrics, dashboardMonths, getDashboardData, summarizeDashboard, type DashboardMonth } from "@/lib/finance/dashboard";
 import { resolveImportMonth } from "@/lib/finance/import-coverage";
 import { createMonthPeriod } from "@/lib/finance/period";
@@ -21,9 +22,9 @@ import { getLargestTransactions, getMonthOptions, getPeriodFinanceSnapshot, getT
 import { cn, formatCurrency } from "@/lib/utils";
 
 const views = [
-  { key: "history", label: "5 years" },
+  { key: "month", label: "Month" },
   { key: "year", label: "Year" },
-  { key: "month", label: "Month" }
+  { key: "history", label: "5 years" }
 ] as const;
 
 const metricDetails = {
@@ -94,131 +95,155 @@ export default async function DashboardPage({
   const spendGroup = params.spendGroup === "merchant" || params.spendGroup === "account" ? params.spendGroup : "default";
   const patterns = snapshot ? await getSpendingPatterns(monthRow, snapshot.categories) : null;
 
+  const comparisonControls = (
+    <nav aria-label="Comparison basis" className="grid w-full grid-cols-[1fr_1fr_auto] gap-1 rounded-lg bg-secondary p-1 sm:w-fit">
+      {([["recorded", "Previous month"], ["same", "Same sources"], ["off", "Off"]] as const).map(([key, label]) => (
+        <Link key={key} href={{ pathname: "/dashboard", query: { month, compare: key, spendGroup: params.spendGroup }, hash: "comparison" }}
+          aria-current={(compare ? basis : "off") === key ? "page" : undefined}
+          className={cn("flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-center text-sm font-medium sm:px-3",
+            (compare ? basis : "off") === key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+
   return (
     <AppShell pathname="/dashboard">
-      <div className="space-y-6">
+      <div className="space-y-4 sm:space-y-6">
         <Card>
-          <CardHeader className="gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <CardHeader className="gap-3 p-4 sm:gap-4 sm:p-6 xl:flex-row xl:items-end xl:justify-between">
             <div>
-              <CardTitle className="text-2xl font-extrabold sm:text-3xl">{title}</CardTitle>
+              <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">{title}</h1>
               {view === "month" && month === current && <CardDescription>In progress</CardDescription>}
               {view !== "month" && year === currentYear && <CardDescription>Through {createMonthPeriod(current).label}</CardDescription>}
             </div>
-            <div className="flex flex-wrap items-end gap-3">
-              <nav aria-label="Dashboard period" className="flex flex-wrap gap-1 rounded-lg bg-secondary p-1">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:gap-3">
+              <nav aria-label="Dashboard period" className="grid grid-cols-3 gap-1 rounded-lg bg-secondary p-1 text-sm font-medium sm:flex">
                 {views.map(({ key, label }) => (
                   <Link key={key} href={periodLink(key, month)} aria-current={key === view ? "page" : undefined}
-                    className={cn("rounded-md px-3 py-2 text-sm font-medium", key === view ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                    className={cn("flex min-h-11 items-center justify-center rounded-md px-3", key === view ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                     {label}
                   </Link>
                 ))}
               </nav>
-              {view === "month" ? <>
-                <MonthPicker month={month} options={monthOptions} />
-                <nav aria-label="Comparison basis" className="flex flex-wrap gap-1 rounded-lg bg-secondary p-1 text-sm" aria-describedby="comparison-description">
-                  {([["recorded", "Previous month"], ["same", "Same sources"], ["off", "Off"]] as const).map(([key, label]) => (
-                    <Link key={key} href={{ pathname: "/dashboard", query: { month, compare: key, spendGroup: params.spendGroup } }}
-                      aria-current={(compare ? basis : "off") === key ? "page" : undefined}
-                      className={cn("rounded-md px-3 py-2", (compare ? basis : "off") === key && "bg-card font-medium shadow-sm")}>{label}</Link>
-                  ))}
-                </nav>
-              </> : (
-                <nav aria-label="Browse years" className="flex gap-3 pb-2 text-sm font-medium">
-                  {year > 1004 && <Link className="text-primary underline" href={periodLink(view, `${year - 1}-12`)}>Previous year</Link>}
-                  {year < currentYear && <Link className="text-primary underline" href={periodLink(view, `${year + 1}-01`)}>Next year</Link>}
+              {view === "month" ? (
+                <MonthPicker month={month} options={monthOptions} hideLabel />
+              ) : (
+                <nav aria-label="Browse years" className="flex items-center gap-4 text-sm font-medium">
+                  {year > 1004 && <Link className="inline-flex min-h-11 items-center text-primary underline" href={periodLink(view, `${year - 1}-12`)}>Previous year</Link>}
+                  {year < currentYear && <Link className="inline-flex min-h-11 items-center text-primary underline" href={periodLink(view, `${year + 1}-01`)}>Next year</Link>}
                 </nav>
               )}
             </div>
           </CardHeader>
-          <CardContent className="space-y-4">
-            {view === "month" && <p id="comparison-description" className="text-sm text-muted-foreground">
-              {!compare ? "Month-to-month comparison is off."
-                : basis === "same" ? "Compares the prior month using only accounts with evidence in both months."
-                : "Compares all recorded activity with the previous month. Coverage can differ."}
-            </p>}
-            {view === "month" && <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm">
-              <div>
-                <h2 className="font-semibold">Monthly files</h2>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {pending.map((source) => <Link key={source.id} className="rounded-md bg-secondary px-2.5 py-1.5 text-primary hover:underline"
-                    href={{ pathname: "/import", query: { month, account: source.id }, hash: source.status === "missing" ? "upload" : "coverage-" + source.id }}>
-                    {source.name} · {source.status === "missing" ? "Add statement" : "Review coverage"}
-                  </Link>)}
-                  {!pending.length && <p className="text-muted-foreground">No outstanding tracked statements</p>}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-4">
-                <Link className="font-medium text-primary underline" href={{ pathname: "/portfolio", query: { month }, hash: "import" }}>Optional broker files</Link>
-                <Link className="rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground" href={{ pathname: "/import", query: { month } }}>Import statements</Link>
-              </div>
-            </section>}
-            <dl className="grid gap-3 md:grid-cols-3">
+          <CardContent className="space-y-3 px-4 pb-4 sm:px-6 sm:pb-6">
+            <dl className="grid gap-2 sm:gap-3 md:grid-cols-3">
               {dashboardMetrics.map(({ key, label, color }) => {
                 const status = totals.states[key];
                 const detail = monthRow.metrics[key];
-                return (
-                  <div className="min-w-0 rounded-lg border bg-secondary/40 p-4" key={key}>
-                    <dt className="flex items-center gap-2 text-sm font-bold">
-                      <span aria-hidden="true" className="size-2.5 rounded-full" style={{ backgroundColor: `hsl(var(--chart-${color}))` }} />
-                      {label}
-                      <span className="ml-auto rounded border bg-card px-2 py-0.5 text-xs">{status.state}</span>
-                    </dt>
-                    <dd className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
-                      <Link className="underline decoration-primary/40 underline-offset-4" href={{ pathname: "/transactions", query: { month, metric: key, view } }}>
-                        <RecordedAmount value={totals[key]} />
-                      </Link>
-                    </dd>
-                    <dd className="mt-1 text-sm text-muted-foreground">{metricDetails[key]}</dd>
-                    {view === "month" && <dd className="mt-3 space-y-2 border-t pt-2">
+                const metricBreakdown = (
+                  <div className="space-y-2">
+                    <p className="text-sm text-muted-foreground">{metricDetails[key]}</p>
+                    {view === "month" ? <>
                       <RankedBreakdown compact groups={rankedGroups(monthRow.contributions, key)} metric={key} query={{ month }} />
-                      <div className="flex flex-wrap gap-3 text-sm font-medium text-primary">
-                        <Link className="underline" href={{ pathname: "/transactions", query: { month, metric: key } }}>Explore {label.toLowerCase()} →</Link>
-                        {key === "invested" && <Link className="underline" href={{ pathname: "/portfolio", query: { month } }}>Portfolio</Link>}
+                      <div className="flex flex-wrap items-center gap-x-4 text-sm font-medium text-primary">
+                        <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/transactions", query: { month, metric: key } }}>Explore {label.toLowerCase()} →</Link>
+                        {key === "invested" && <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/portfolio", query: { month } }}>Portfolio</Link>}
                       </div>
-                    </dd>}
-                    {view !== "month" && <dd className="mt-1 text-sm text-muted-foreground">{status.covered} of {rows.length} months with evidence · {status.reviewed} reviewed</dd>}
-                    {view === "month" && status.state !== "Reviewed" && <dd className="mt-2 space-y-1 text-sm">
-                      <p className="text-muted-foreground">
-                        {detail.gaps.length ? `Needs statement review · ${detail.gaps.join(", ")}`
-                          : detail.affected ? `${detail.affected} type questions`
-                          : month === current ? "Month in progress" : "No required sources in this period"}
-                      </p>
-                      {detail.affected > 0 ? <Link className="text-primary underline" href={{ pathname: "/review", query: { month, metric: key } }}>Review {label.toLowerCase()}</Link>
-                        : <Link className="text-primary underline" href={{ pathname: detail.gaps.length ? "/import" : "/accounts", query: { month } }}>{detail.gaps.length ? "Check statements" : "Account coverage"}</Link>}
-                    </dd>}
+                    </> : <p className="text-sm text-muted-foreground">{status.covered} of {rows.length} months with evidence · {status.reviewed} reviewed</p>}
+                    {view === "month" && status.state !== "Reviewed" && (
+                      <div className="space-y-1 text-sm">
+                        <p className="text-muted-foreground">
+                          {detail.gaps.length ? `Needs statement review · ${detail.gaps.join(", ")}`
+                            : detail.affected ? `${detail.affected} type questions`
+                            : month === current ? "Month in progress" : "No required sources in this period"}
+                        </p>
+                        {detail.affected > 0 ? <Link className="text-primary underline" href={{ pathname: "/review", query: { month, metric: key } }}>Review {label.toLowerCase()}</Link>
+                          : <Link className="text-primary underline" href={{ pathname: detail.gaps.length ? "/import" : "/accounts", query: { month } }}>{detail.gaps.length ? "Check statements" : "Account coverage"}</Link>}
+                      </div>
+                    )}
                     {key === "invested" && unassigned > 0 && (
-                      <dd className="mt-2 text-sm font-medium text-primary">
+                      <p className="text-sm font-medium text-primary">
                         <Link className="underline" href={{ pathname: "/transactions", query: { month, metric: key, view, bucket: "Unassigned" }, hash: "activity" }}>
                           Assign {unassigned} investment{unassigned === 1 ? "" : "s"}
                         </Link>
-                      </dd>
+                      </p>
                     )}
                     {key === "invested" && totals.withdrawn !== 0 && (
-                      <dd className="mt-1 text-sm text-muted-foreground">{formatCurrency(totals.withdrawn)} in recorded investment withdrawals</dd>
+                      <p className="text-sm text-muted-foreground">{formatCurrency(totals.withdrawn)} in recorded investment withdrawals</p>
                     )}
+                  </div>
+                );
+
+                return (
+                  <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg border bg-secondary/40 px-3 pt-2 md:block md:p-4" key={key}>
+                    <dt className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-0.5 text-sm font-bold md:flex md:flex-wrap">
+                      <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: `hsl(var(--chart-${color}))` }} />
+                      {label}
+                      <span className="col-start-2 w-fit rounded border bg-card px-1.5 text-xs font-medium text-muted-foreground md:ml-auto">{status.state}</span>
+                    </dt>
+                    <dd className="text-lg font-bold tracking-tight md:mt-1 md:text-2xl 2xl:text-3xl">
+                      <Link aria-label={`Explore ${label.toLowerCase()}: ${totals[key] === null ? "No records" : formatCurrency(totals[key])}`}
+                        className="inline-flex min-h-11 items-center underline decoration-primary/40 underline-offset-4"
+                        href={{ pathname: "/transactions", query: { month, metric: key, view } }}>
+                        <RecordedAmount value={totals[key]} />
+                      </Link>
+                    </dd>
+                    <dd className="col-span-2 border-t md:hidden">
+                      <details className="group">
+                        <summary aria-label={`${label} details`} className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-muted-foreground [&::-webkit-details-marker]:hidden">
+                          Details <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
+                        </summary>
+                        <div className="pb-3">{metricBreakdown}</div>
+                      </details>
+                    </dd>
+                    <dd className="mt-2 hidden border-t pt-2 md:block">{metricBreakdown}</dd>
                   </div>
                 );
               })}
             </dl>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 text-sm">
-              <p className="text-muted-foreground">Coverage follows your tracked account roles and statement reviews.</p>
-              <div className="flex flex-wrap gap-4 font-medium text-primary">
-                <Link className="underline" href={{ pathname: "/review", query: { month } }}>Review totals</Link>
-                <Link className="underline" href={{ pathname: "/review", query: { month }, hash: "transfers" }}>Transfers & repayments</Link>
-                <Link className="underline" href={{ pathname: "/import", query: { month: coverageMonth } }}>Check statement coverage</Link>
-                <Link className="underline" href={{ pathname: "/reports/monthly", query: { month } }}>Monthly report</Link>
-              </div>
-            </div>
+            {view === "month" && (
+              <nav aria-label="Jump to dashboard section" className="grid grid-cols-3 gap-1 text-center text-sm font-medium text-primary md:hidden">
+                <a className="flex min-h-11 items-center justify-center rounded-md bg-secondary/50 px-1" href="#comparison">Changes</a>
+                <a className="flex min-h-11 items-center justify-center rounded-md bg-secondary/50 px-1" href="#where-it-went">Spending</a>
+                <a className="flex min-h-11 items-center justify-center rounded-md bg-secondary/50 px-1" href="#largest-transactions">Transactions</a>
+              </nav>
+            )}
           </CardContent>
         </Card>
 
         {view !== "month" && (
-          <Card>
-            <CardHeader><CardTitle>{view === "history" ? "Year by year" : "Month by month"}</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
+          <Card className="min-w-0">
+            <CardHeader className="p-4 sm:p-6"><CardTitle>{view === "history" ? "Year by year" : "Month by month"}</CardTitle></CardHeader>
+            <CardContent className="space-y-4 px-4 pb-4 sm:px-6 sm:pb-6">
               {breakdown.some((row) => dashboardMetrics.some(({ key }) => row[key] !== null && row[key] !== 0))
                 ? <CashFlowChart rows={breakdown} /> : null}
-              <div className="overflow-x-auto rounded-lg border">
+              <ul className="divide-y rounded-lg border px-3 text-sm md:hidden">
+                {breakdown.map((row) => (
+                  <li key={row.key} className="pb-2">
+                    <Link className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4" href={row.href}>{row.label}</Link>
+                    <dl className="space-y-1 pb-1">
+                      {dashboardMetrics.map(({ key, label, color }) => (
+                        <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
+                          <dt className="flex items-center gap-2 text-muted-foreground">
+                            <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: `hsl(var(--chart-${color}))` }} />
+                            {label}
+                          </dt>
+                          <dd>
+                            <Link className="inline-flex min-h-8 items-center gap-2 underline decoration-primary/40 underline-offset-4"
+                              href={{ pathname: "/transactions", query: { ...row.href.query, metric: key } }}>
+                              <RecordedAmount value={row[key]} />
+                              <span className="text-xs text-muted-foreground">{row.states[key].state}</span>
+                            </Link>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden overflow-x-auto rounded-lg border md:block">
                 <table className="w-full divide-y whitespace-nowrap text-right text-sm">
                   <thead className="bg-secondary/50">
                     <tr>
@@ -253,41 +278,32 @@ export default async function DashboardPage({
 
         {snapshot && (
           <>
-            {priorRow && <div className="grid gap-6 xl:grid-cols-2">
-              <MonthlyChanges prior={priorRow} current={monthRow} basis={basis} />
-              <Card>
-                <CardHeader><CardTitle>What needs attention</CardTitle></CardHeader>
-                <CardContent className="space-y-3 text-sm">
-                  {dashboardMetrics.map(({ key, label }) => {
-                    const detail = monthRow.metrics[key];
-                    return <div className="border-b pb-2 last:border-b-0" key={key}>
-                      <Link className="font-medium text-primary underline" href={{ pathname: "/review", query: { month, metric: key } }}>{label}</Link>
-                      <p className="mt-1 text-muted-foreground">{detail.affected ? `${detail.affected} type questions to check.` : "No type questions."}{detail.gaps.length > 0 && ` Statement review pending for ${detail.gaps.join(", ")}.`}</p>
-                    </div>;
-                  })}
+            {priorRow ? <MonthlyChanges prior={priorRow} current={monthRow} basis={basis} controls={comparisonControls} /> : (
+              <Card id="comparison" className="scroll-mt-3">
+                <CardHeader className="p-4 sm:p-6"><CardTitle>What changed</CardTitle></CardHeader>
+                <CardContent className="space-y-2 px-4 pb-4 sm:px-6 sm:pb-6">
+                  {comparisonControls}
+                  <p className="text-sm text-muted-foreground">{month <= "1000-01" ? "No previous month is available." : "Month-to-month comparison is off."}</p>
                 </CardContent>
               </Card>
-            </div>}
-            <details className="rounded-lg border bg-card px-5 py-4 text-sm">
-              <summary className="cursor-pointer font-medium">Unallocated for the month · {formatCurrency(snapshot.summary.leftover)}</summary>
-              <p className="mt-2 text-muted-foreground">Earned + {formatCurrency(snapshot.summary.reimbursementTotal)} reimbursements − Spent − net Invested.</p>
+            )}
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2">
+              <SpendingBreakdown month={month} compare={compare ? basis : "off"} group={spendGroup}
+                categories={snapshot.categorySpend} contributions={snapshot.contributions} />
+              <TopMerchants topMerchants={getTopMerchants(snapshot.contributions)} />
+            </div>
+            <details className="rounded-lg border bg-card px-4 text-sm sm:px-6">
+              <summary className="cursor-pointer py-4 font-medium">Unallocated for the month · {formatCurrency(snapshot.summary.leftover)}</summary>
+              <p className="pb-4 text-muted-foreground">Earned + {formatCurrency(snapshot.summary.reimbursementTotal)} reimbursements − Spent − net Invested.</p>
             </details>
-            {patterns && <div className="grid gap-6 xl:grid-cols-2">
+            {patterns && <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2">
               <SpendingPatterns month={month} patterns={patterns} hasSpend={totals.spent !== null} />
               <CategoryExpectations rows={snapshot.categorySpend} benchmarks={patterns.categoryBenchmarks} hasSpend={totals.spent !== null} />
             </div>}
-            <div className="grid gap-6 xl:grid-cols-2">
-              <SpendingBreakdown month={month} compare={compare ? basis : "off"} group={spendGroup}
-                categories={snapshot.categorySpend} contributions={snapshot.contributions} />
-              <DashboardCharts topMerchants={getTopMerchants(snapshot.contributions)} />
-            </div>
-            <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
               <Card>
-                <CardHeader>
-                  <CardTitle>Insights</CardTitle>
-                  <CardDescription>Deterministic signals, no LLM guesswork.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
+                <CardHeader className="p-4 sm:p-6"><CardTitle>Insights</CardTitle></CardHeader>
+                <CardContent className="space-y-3 px-4 pb-4 sm:px-6 sm:pb-6">
                   {snapshot.insights.map((insight) => (
                     <div className="rounded-2xl border bg-card/80 p-4" key={insight.id}>
                       <div className="flex items-center gap-2">
@@ -299,46 +315,38 @@ export default async function DashboardPage({
                 </CardContent>
               </Card>
 
-              <Card>
-                <CardHeader>
-                  <CardTitle>Largest transactions</CardTitle>
-                  <CardDescription>Big one-time moves remain visible rather than hidden inside averages.</CardDescription>
-                </CardHeader>
-                <CardContent className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-border text-sm">
-                    <thead className="bg-secondary/50">
-                      <tr>
-                        <th className="px-4 py-3 text-left">Date</th>
-                        <th className="px-4 py-3 text-left">Description</th>
-                        <th className="px-4 py-3 text-left">Category</th>
-                        <th className="px-4 py-3 text-left">Type</th>
-                        <th className="px-4 py-3 text-right">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border bg-card/70">
-                      {largestTransactions.map((transaction) => (
-                        <tr key={transaction.id}>
-                          <td className="px-4 py-3">{new Date(transaction.date).toLocaleDateString("en-IN", { timeZone: "UTC" })}</td>
-                          <td className="px-4 py-3">{transaction.displayName ?? transaction.rawDescription}</td>
-                          <td className="px-4 py-3">{categoryLabel(transaction.category) ?? "Uncategorized"}</td>
-                          <td className="px-4 py-3 capitalize">{transaction.type}</td>
-                          <td className="px-4 py-3 text-right">{formatCurrency(Number(transaction.amount))}</td>
-                        </tr>
-                      ))}
-                      {largestTransactions.length === 0 ? (
-                        <tr>
-                          <td className="px-4 py-8 text-center text-muted-foreground" colSpan={5}>
-                            No spending or investment transactions recorded for this month.
-                          </td>
-                        </tr>
-                      ) : null}
-                    </tbody>
-                  </table>
-                </CardContent>
-              </Card>
+              <LargestTransactions transactions={largestTransactions} showCategory />
             </div>
+
+            <Card>
+              <details className="px-4 sm:px-6">
+                <summary className="cursor-pointer py-4 font-semibold">
+                  Monthly files{pending.length > 0 && ` · ${pending.length} need attention`}
+                </summary>
+                <div className="space-y-3 pb-4 text-sm">
+                  {pending.length > 0 ? <ul className="divide-y">
+                    {pending.map((source) => <li key={source.id}>
+                      <Link className="inline-flex min-h-11 items-center text-primary underline"
+                        href={{ pathname: "/import", query: { month, account: source.id }, hash: source.status === "missing" ? "upload" : "coverage-" + source.id }}>
+                        {source.name} · {source.status === "missing" ? "Add statement" : "Review coverage"}
+                      </Link>
+                    </li>)}
+                  </ul> : <p className="text-muted-foreground">No outstanding tracked statements</p>}
+                  <div className="flex flex-wrap gap-3 font-medium text-primary">
+                    <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/portfolio", query: { month }, hash: "import" }}>Optional broker files</Link>
+                    <Link className="inline-flex min-h-11 items-center rounded-md bg-primary px-3 text-primary-foreground" href={{ pathname: "/import", query: { month } }}>Import statements</Link>
+                  </div>
+                </div>
+              </details>
+            </Card>
           </>
         )}
+        <nav aria-label="Review and reports" className="flex flex-wrap gap-x-4 px-1 text-sm font-medium text-primary">
+          <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/review", query: { month } }}>Review totals</Link>
+          <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/review", query: { month }, hash: "transfers" }}>Transfers & repayments</Link>
+          <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/import", query: { month: coverageMonth } }}>Check statement coverage</Link>
+          <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/reports/monthly", query: { month } }}>Monthly report</Link>
+        </nav>
       </div>
     </AppShell>
   );

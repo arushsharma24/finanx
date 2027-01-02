@@ -39,44 +39,65 @@ export default async function PortfolioPage({ searchParams }: {
         <div>
           <h1 className="text-3xl font-bold">Portfolio</h1>
           <p className="mt-2 text-sm text-muted-foreground">Cumulative holdings through {formatDateLabel(through)} · Trade files never change your monthly totals.</p>
-          <nav className="mt-2 flex gap-4 text-sm font-medium text-primary">
-            <Link className="underline" href={{ pathname: "/transactions", query: { month, metric: "invested" } }}>Invested · {createMonthPeriod(month).label}</Link>
-            {month !== current && <Link className="underline" href="/portfolio">Latest portfolio</Link>}
-            <a href="#history" className="underline">Activity</a>
+          <nav className="mt-2 flex flex-wrap gap-x-4 text-sm font-medium text-primary">
+            <Link className="inline-flex min-h-11 items-center underline" href={{ pathname: "/transactions", query: { month, metric: "invested" } }}>Invested · {createMonthPeriod(month).label}</Link>
+            {month !== current && <Link className="inline-flex min-h-11 items-center underline" href="/portfolio">Latest portfolio</Link>}
+            <a href="#history" className="inline-flex min-h-11 items-center underline">Activity</a>
           </nav>
         </div>
         <MonthPicker month={month} options={options} label="Through month" />
       </div>
       <PortfolioSummary month={month} data={portfolio} />
-      <Card>
-        <CardHeader><CardTitle>Holdings</CardTitle>
+      <Card className="min-w-0">
+        <CardHeader className="p-4 sm:p-6"><CardTitle>Holdings</CardTitle>
           <CardDescription>{month === current
             ? "Values use the latest daily close or fund NAV, with USD holdings converted at the latest daily exchange rate."
             : "Values use the latest saved quote through the selected month."}</CardDescription>
         </CardHeader>
-        <CardContent className="overflow-auto">
-          {holdings.length ? <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
-            <thead><tr className="border-b"><th className="pb-2 text-left">Instrument</th><th>Units</th><th>Price / NAV</th><th>Value in INR</th><th className="sr-only">Actions</th></tr></thead>
-            <tbody>{holdings.map(({ source, instrument, units, quote, paise, issue }) => {
-              const holding = positionKey(source, instrument);
-              return <tr key={holding} className="border-b last:border-none">
-                <td className="py-3 pr-4 text-left">
-                  <Link className="font-semibold text-primary underline" href={{ pathname: "/portfolio", query: { month, holding }, hash: "history" }}>{instrument}</Link>
-                  <p className="text-xs text-muted-foreground">{isSource(source) && sources[source]}</p>
-                </td>
-                <td>{units.toString()}</td>
-                <td className="pl-4">{quote ? <>
-                  {isUsd(source) ? "$" : "₹"}{quote.price?.toString()}
-                  <p className="text-xs text-muted-foreground">{formatDateLabel(quote.date)} · {quote.provider ?? "Saved quote"}</p>
-                  {quote.usdInr && <p className="text-xs text-muted-foreground">
-                    ₹{quote.usdInr.toString()}/USD{quote.fxDay && ` · ${formatDateLabel(new Date(quote.fxDay))} · Frankfurter`}
-                  </p>}
-                </> : "—"}</td>
-                <td className="pl-4 font-medium">{paise === null ? issue : formatCurrency(paise / 100)}</td>
-                <td className="pl-4"><Link className="text-primary underline" href={{ pathname: "/portfolio", query: { month, source, instrument }, hash: "import" }}>Update price</Link></td>
-              </tr>;
-            })}</tbody>
-          </table> : <p className="text-sm">No open holdings yet. Add opening units or purchases below.</p>}
+        <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
+          {holdings.length ? <>
+            <ul className="divide-y text-sm md:hidden">
+              {holdings.map(({ source, instrument, units, quote, paise, issue }) => {
+                const holding = positionKey(source, instrument);
+                return (
+                  <li className="space-y-2 py-3 first:pt-0" key={holding}>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <Link className="min-w-0 break-words font-semibold text-primary underline"
+                        href={{ pathname: "/portfolio", query: { month, holding }, hash: "history" }}>{instrument}</Link>
+                      <span className="shrink-0 font-semibold tabular-nums">{paise === null ? issue : formatCurrency(paise / 100)}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{isSource(source) && sources[source]}</p>
+                    <dl className="grid grid-cols-2 gap-3 tabular-nums">
+                      <div><dt className="text-xs text-muted-foreground">Units</dt><dd>{units.toString()}</dd></div>
+                      <div><dt className="text-xs text-muted-foreground">Price / NAV</dt><dd>
+                        <HoldingQuote quote={quote} source={source} />
+                      </dd></div>
+                    </dl>
+                    <Link className="inline-flex min-h-11 items-center text-primary underline"
+                      href={{ pathname: "/portfolio", query: { month, source, instrument }, hash: "import" }}>Update price</Link>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="relative hidden overflow-x-auto md:block">
+              <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
+                <thead><tr className="border-b"><th scope="col" className="pb-2 text-left">Instrument</th><th scope="col">Units</th><th scope="col">Price / NAV</th><th scope="col">Value in INR</th><th scope="col" aria-label="Actions" /></tr></thead>
+                <tbody>{holdings.map(({ source, instrument, units, quote, paise, issue }) => {
+                  const holding = positionKey(source, instrument);
+                  return <tr key={holding} className="border-b last:border-none">
+                    <th scope="row" className="py-3 pr-4 text-left font-normal">
+                      <Link className="font-semibold text-primary underline" href={{ pathname: "/portfolio", query: { month, holding }, hash: "history" }}>{instrument}</Link>
+                      <p className="text-xs text-muted-foreground">{isSource(source) && sources[source]}</p>
+                    </th>
+                    <td>{units.toString()}</td>
+                    <td className="pl-4"><HoldingQuote quote={quote} source={source} /></td>
+                    <td className="pl-4 font-medium">{paise === null ? issue : formatCurrency(paise / 100)}</td>
+                    <td className="pl-4"><Link className="text-primary underline" href={{ pathname: "/portfolio", query: { month, source, instrument }, hash: "import" }}>Update price</Link></td>
+                  </tr>;
+                })}</tbody>
+              </table>
+            </div>
+          </> : <p className="text-sm">No open holdings yet. Add opening units or purchases below.</p>}
         </CardContent>
       </Card>
       <Card id="import" className="scroll-mt-4">
@@ -115,4 +136,17 @@ export default async function PortfolioPage({ searchParams }: {
       </Card>
     </div>
   </AppShell>;
+}
+
+function HoldingQuote({ quote, source }: {
+  quote: Awaited<ReturnType<typeof getPortfolio>>["holdings"][number]["quote"];
+  source: string;
+}) {
+  return quote ? <>
+    {isUsd(source) ? "$" : "₹"}{quote.price?.toString()}
+    <span className="block text-xs text-muted-foreground">{formatDateLabel(quote.date)} · {quote.provider ?? "Saved quote"}</span>
+    {quote.usdInr && <span className="block text-xs text-muted-foreground">
+      ₹{quote.usdInr.toString()}/USD{quote.fxDay && ` · ${formatDateLabel(new Date(quote.fxDay))} · Frankfurter`}
+    </span>}
+  </> : "—";
 }

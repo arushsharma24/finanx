@@ -2,7 +2,7 @@ import { Prisma, TransactionDirection, TransactionType } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 
-import { categoryOptions, categoryWithParent } from "./category-paths";
+import { categoryOptions, categoryWithParent, typedCategoryOptions } from "./category-paths";
 import { computeCategorySpend, computeMonthlySummary, generateMonthlyInsights } from "./reporting";
 import { computeContributions } from "./contributions";
 import { createMonthPeriod, formatMonthValue } from "./period";
@@ -27,7 +27,8 @@ export async function getReferenceData() {
     })
   ]);
 
-  return { accounts, categories: categoryOptions(categories), rules };
+  const typedCategories = typedCategoryOptions(categories).sort((a, b) => a.name.localeCompare(b.name, "en"));
+  return { accounts, categories: categoryOptions(categories), typedCategories, rules };
 }
 
 export async function getFinanceSummaryInput(period: ReportingPeriod, db: Prisma.TransactionClient = prisma): Promise<SummaryInput> {

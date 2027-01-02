@@ -1,18 +1,21 @@
+import type { TransactionType } from "@prisma/client";
+
 import { createSharedAdjustmentAction, createTransactionAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { toTitleCase } from "@/lib/utils";
+import { categoriesForType, type TypedCategoryOption } from "@/lib/finance/category-paths";
+import { TypeCategoryFields } from "./type-category-fields";
 
 type Option = { id: string; name: string };
 
 export function EntryForms({ month, accounts, categories, transactionTypes }: {
   month: string;
   accounts: Option[];
-  categories: Option[];
-  transactionTypes: string[];
+  categories: TypedCategoryOption[];
+  transactionTypes: readonly TransactionType[];
 }) {
   return (
     <div className="grid items-start gap-6 xl:grid-cols-[1.35fr_1fr]">
@@ -55,27 +58,7 @@ export function EntryForms({ month, accounts, categories, transactionTypes }: {
                 <Input name="rawDescription" required />
               </label>
             </div>
-            <label className="block min-w-0 space-y-1 text-sm font-medium">
-              <span>Type</span>
-              <Select name="type">
-                {transactionTypes.map((type) => (
-                  <option key={type} value={type}>
-                    {toTitleCase(type)}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label className="block min-w-0 space-y-1 text-sm font-medium">
-              <span>Category</span>
-              <Select defaultValue="" name="categoryId">
-                <option value="">No category yet</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <TypeCategoryFields transactionTypes={transactionTypes} categories={categories} initialType="expense" />
             <details className="border-t py-3 md:col-span-2">
               <summary className="cursor-pointer text-sm font-semibold text-primary">Shared expense, spending exclusions, and notes</summary>
               <div className="mt-3 grid gap-3 md:grid-cols-2">
@@ -125,7 +108,7 @@ export function EntryForms({ month, accounts, categories, transactionTypes }: {
               <span>Category</span>
               <Select defaultValue="" name="categoryId">
                 <option value="">Select category</option>
-                {categories.map((category) => (
+                {categoriesForType(categories, "expense").map((category) => (
                   <option key={category.id} value={category.id}>
                     {category.name}
                   </option>

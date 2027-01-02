@@ -19,11 +19,11 @@ export function RankedBreakdown({ groups, metric, query, compact = false }: {
     if (dividends) visible.push(dividends);
   }
   const list = (rows: typeof groups) => rows.map(([label, paise]) => (
-    <Link key={label} className="group block min-w-0 space-y-1 py-1.5"
+    <Link key={label} className="group flex min-h-11 min-w-0 flex-col justify-center gap-1 py-1.5 md:min-h-0"
       href={{ pathname: "/transactions", query: { ...query, metric, bucket: label }, hash: "activity" }}>
       <span className="flex items-baseline justify-between gap-2">
-        <span className="truncate group-hover:underline" title={label}>{label}</span>
-        <span className="font-medium tabular-nums">{formatCurrency(paise / 100)}</span>
+        <span className="min-w-0 break-words group-hover:underline">{label}</span>
+        <span className="shrink-0 font-medium tabular-nums">{formatCurrency(paise / 100)}</span>
       </span>
       <span className="block h-1.5 overflow-hidden rounded-full bg-muted-foreground/10">
         <span className="block h-full rounded-full" style={{ width: Math.abs(paise) / max * 100 + "%",

@@ -27,6 +27,7 @@ import {
 } from "@/lib/finance/import";
 import { applyCategorizationRules, createMonthPeriod, normalizeCandidateTransaction } from "@/lib/finance";
 import { headlineMetrics, validTypeForDirection } from "@/lib/finance/contributions";
+import { categoryTypeForTransaction, categoryTypeWhere, isCategoryType } from "@/lib/finance/category-paths";
 import { dividendGroup } from "@/lib/finance/month-comparison";
 import { categorizationQueueWhere } from "@/lib/finance/categorization-queue";
 import { reviewImportRows, type ImportDecisions, type ImportWriteRow } from "@/lib/finance/import-review";
@@ -51,10 +52,13 @@ function formBoolean(formData: FormData, key: string) {
   return formData.get(key) === "on";
 }
 
-async function activeCategoryId(formData: FormData, key = "categoryId", existing?: string | null) {
+async function activeCategoryId(formData: FormData, key = "categoryId", existing?: string | null, type?: TransactionType) {
   const id = formString(formData, key);
-  if (id && id !== existing && !await prisma.category.findUnique({ where: { id, active: true }, select: { id: true } })) {
-    throw new Error("This category is no longer available. Refresh and choose an active category.");
+  if (id && id !== existing && !await prisma.category.findFirst({
+    where: { id, active: true, ...(type && categoryTypeWhere(type)) }, select: { id: true }
+  })) {
+    throw new Error(type ? "Choose an active category for this transaction type."
+      : "This category is no longer available. Refresh and choose an active category.");
   }
   return id;
 }
@@ -90,6 +94,7 @@ export async function createTransactionAction(formData: FormData) {
   if (selectedType && !validTypeForDirection(selectedType, normalized.direction)) {
     throw new Error("The transaction type conflicts with its direction.");
   }
+  const type = (selectedType || normalized.type) as TransactionType;
 
   await prisma.transaction.create({
     data: {
@@ -100,9 +105,9 @@ export async function createTransactionAction(formData: FormData) {
       merchantName: normalized.merchantName,
       rawDescription,
       normalizedDescription: normalized.normalizedDescription,
-      type: (selectedType || normalized.type) as TransactionType,
+      type,
       typeDecision: selectedType ? "manual" : null,
-      categoryId: await activeCategoryId(formData) || null,
+      categoryId: await activeCategoryId(formData, "categoryId", undefined, type) || null,
       confidence: ConfidenceLevel.manual,
       isShared: formBoolean(formData, "isShared"),
       personalShareAmount: formBoolean(formData, "isShared") ? (formString(formData, "personalShareAmount") ? formNumber(formData, "personalShareAmount") : null) : null,
@@ -140,7 +145,7 @@ export async function updateTransactionAction(formData: FormData) {
     amount !== Number(stored.amount) || date.getTime() !== stored.date.getTime() || formString(formData, "accountId") !== stored.accountId)) {
     redirect(`/review?month=${stored.date.toISOString().slice(0, 7)}&transaction=${id}`);
   }
-  const categoryId = await activeCategoryId(formData, "categoryId", stored.categoryId) || null;
+  const categoryId = await activeCategoryId(formData, "categoryId", type === stored.type ? stored.categoryId : undefined, type) || null;
   const selectedExpense = formString(formData, "settledExpenseId");
   const settledExpense = type === TransactionType.split_settlement && selectedExpense && selectedExpense !== id
     ? await prisma.transaction.findFirst({ where: { id: selectedExpense, type: TransactionType.expense }, select: { id: true } })
@@ -195,9 +200,23 @@ export async function bulkUpdateTransactionsAction(formData: FormData) {
   const data: Record<string, unknown> = {};
 
   if (action === "setCategory") {
-    data.categoryId = await activeCategoryId(formData, "bulkCategoryId") || null;
-    data.subcategory = null;
-    data.confidence = ConfidenceLevel.manual;
+    const categoryId = formString(formData, "bulkCategoryId") || null;
+    await prisma.$transaction(async (db) => {
+      if (categoryId) {
+        const rows = await db.transaction.findMany({ where: { id: { in: ids } }, select: { type: true }, distinct: ["type"] });
+        const types = new Set(rows.map(({ type }) => categoryTypeForTransaction(type)));
+        const [type] = types;
+        if (types.size !== 1 || !await db.category.findFirst({
+          where: { id: categoryId, active: true, ...categoryTypeWhere(type) }, select: { id: true }
+        })) {
+          throw new Error("Choose an active category that fits all selected transactions.");
+        }
+      }
+      await db.transaction.updateMany({
+        where: { id: { in: ids } },
+        data: { categoryId, subcategory: null, confidence: ConfidenceLevel.manual }
+      });
+    });
   }
 
   if (action === "setType") {
@@ -245,7 +264,7 @@ export async function createSharedAdjustmentAction(formData: FormData) {
     data: {
       monthStart: start,
       monthEnd: end,
-      categoryId: await activeCategoryId(formData) || null,
+      categoryId: await activeCategoryId(formData, "categoryId", undefined, TransactionType.expense) || null,
       description: formString(formData, "description"),
       amount: formNumber(formData, "amount"),
       adjustmentType: formString(formData, "adjustmentType") as "reduce_expense" | "increase_expense",
@@ -304,16 +323,21 @@ export async function updateAccountAction(formData: FormData) {
 export async function createCategoryAction(formData: FormData) {
   const name = formString(formData, "name");
   const parentCategoryId = formString(formData, "parentCategoryId") || null;
+  const transactionType = formString(formData, "transactionType") || TransactionType.expense;
   const expected = formString(formData, "expectedMonthlyAmount");
   if (expected && !/^\d{1,12}(?:\.\d{1,2})?$/.test(expected)) redirect("/categories?issue=target");
   if (!name || name.includes("›") || name.toUpperCase() === "REVIEW") redirect("/categories?issue=name");
+  if (!isCategoryType(transactionType)) redirect("/categories?issue=type");
   const created = await prisma.$transaction(async (db) => {
-    if (parentCategoryId && !await db.category.findFirst({ where: { id: parentCategoryId, active: true, parentCategoryId: null } })) return false;
+    const parent = parentCategoryId ? await db.category.findFirst({
+      where: { id: parentCategoryId, active: true, parentCategoryId: null }, select: { transactionType: true }
+    }) : null;
+    if (parentCategoryId && !parent) return false;
     const siblings = await db.category.findMany({ where: { parentCategoryId }, select: { name: true } });
     if (siblings.some((item) => item.name.toLowerCase() === name.toLowerCase())) return false;
     await db.category.create({
       data: {
-        name, parentCategoryId,
+        name, parentCategoryId, transactionType: parent?.transactionType ?? transactionType,
         expectedMonthlyAmount: expected || null,
         color: formString(formData, "color") || null,
         icon: formString(formData, "icon") || null
@@ -705,10 +729,12 @@ export async function skipQueueTransactionAction(formData: FormData) {
 
 export async function categorizeTransactionAction(formData: FormData) {
   const transactionId = formString(formData, "transactionId");
-  const categoryId = await activeCategoryId(formData);
+  const transaction = await prisma.transaction.findUnique({ where: { id: transactionId }, select: { type: true } });
+  if (!transaction) redirect("/categorize");
+  const categoryId = await activeCategoryId(formData, "categoryId", undefined, transaction.type);
 
-  await prisma.transaction.update({
-    where: { id: transactionId },
+  await prisma.transaction.updateMany({
+    where: { id: transactionId, type: transaction.type },
     data: {
       categoryId: categoryId || null,
       subcategory: null,

@@ -14,7 +14,7 @@ export async function loadLedger(params: Record<string, string | undefined>) {
     ? params.month : monthOptions[0].value;
   const ledgerMonth = params.month === "all" ? "all" : month;
   if (!monthOptions.some((option) => option.value === month)) monthOptions.unshift({ value: month, label: createMonthPeriod(month).label });
-  const [{ accounts, categories }, { transactions, totals, page, pages, editTransaction }, merchants] = await Promise.all([
+  const [{ accounts, categories, typedCategories }, { transactions, totals, page, pages, editTransaction }, merchants] = await Promise.all([
     getReferenceData(),
     getTransactionList({
       month,
@@ -75,7 +75,7 @@ export async function loadLedger(params: Record<string, string | undefined>) {
   const expenses = expenseRows.map((expense) => ({ ...expense, splitSettlements: byExpense.get(expense.id) ?? [] }));
 
   return {
-    accounts, categories, merchants, monthOptions, statementId, statement, month, ledgerMonth,
+    accounts, categories, typedCategories, merchants, monthOptions, statementId, statement, month, ledgerMonth,
     reviewMonth, filters, ledgerQuery, categoryId, transactions, totals, page, pages, editTransaction, fromQueue, expenses, archivedFilter
   };
 }

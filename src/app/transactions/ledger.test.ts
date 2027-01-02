@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { prisma } from "@/lib/prisma";
-import { resumeExpenseRuleAction } from "@/app/actions";
+import { bulkUpdateTransactionsAction, resumeExpenseRuleAction, updateTransactionAction } from "@/app/actions";
+import { categoriesForType } from "@/lib/finance/category-paths";
 import { getTransactionList } from "@/lib/finance/queries";
 import { investmentGroup } from "@/lib/finance/destinations";
 import { loadLedger } from "./load-ledger";
@@ -123,4 +124,42 @@ it("opens the editor with more than a thousand expenses and excludes the current
   expect(ledger.editTransaction?.id).toBe(current.id);
   expect(ledger.expenses).toHaveLength(1151);
   expect(ledger.expenses.find(({ id }) => id === purchase.id)?.splitSettlements.map(({ amount }) => Number(amount))).toEqual([3]);
+});
+
+it("inherits category types and rejects incompatible edits while preserving existing assignments", async () => {
+  const dividends = await prisma.category.findFirstOrThrow({ where: { name: "Dividends" } });
+  const investments = await prisma.category.create({ data: { name: "Investing", transactionType: "investment" } });
+  const funds = await prisma.category.create({ data: { name: "Funds", parentCategoryId: investments.id } });
+  const expense = await prisma.transaction.findUniqueOrThrow({ where: { id: "1" } });
+  const { typedCategories } = await loadLedger({});
+
+  expect(categoriesForType(typedCategories, "income").map(({ id }) => id)).toEqual([dividends.id]);
+  expect(categoriesForType(typedCategories, "investment").map(({ id }) => id)).toEqual([investments.id, funds.id]);
+  expect(categoriesForType(typedCategories, "expense").some(({ id }) => id === expense.categoryId)).toBe(true);
+  expect(categoriesForType(typedCategories, "refund")).toEqual(categoriesForType(typedCategories, "expense"));
+
+  const edit = new FormData();
+  for (const [key, value] of Object.entries({
+    id: "1", date: "2026-11-01", accountId: expense.accountId, amount: "10", direction: "outflow",
+    rawDescription: "Payment", type: "expense", categoryId: funds.id
+  })) edit.set(key, value);
+  await expect(updateTransactionAction(edit)).rejects.toThrow("Choose an active category for this transaction type.");
+  expect((await prisma.transaction.findUniqueOrThrow({ where: { id: "1" } })).categoryId).toBe(expense.categoryId);
+
+  const bulk = new FormData();
+  bulk.set("bulkAction", "setCategory");
+  bulk.set("bulkCategoryId", funds.id);
+  bulk.set("ids", "0,1");
+  await expect(bulkUpdateTransactionsAction(bulk)).rejects.toThrow("fits all selected transactions");
+  expect((await prisma.transaction.findUniqueOrThrow({ where: { id: "0" } })).categoryId).toBeNull();
+
+  await prisma.transaction.update({ where: { id: "1" }, data: { categoryId: dividends.id } });
+  edit.set("categoryId", dividends.id);
+  await expect(updateTransactionAction(edit)).rejects.toMatchObject({ digest: expect.stringContaining("NEXT_REDIRECT") });
+  expect((await prisma.transaction.findUniqueOrThrow({ where: { id: "1" } })).categoryId).toBe(dividends.id);
+
+  edit.set("categoryId", funds.id);
+  edit.set("type", "investment");
+  await expect(updateTransactionAction(edit)).rejects.toMatchObject({ digest: expect.stringContaining("NEXT_REDIRECT") });
+  expect(await prisma.transaction.findUniqueOrThrow({ where: { id: "1" } })).toMatchObject({ categoryId: funds.id, type: "investment" });
 });

@@ -1,8 +1,10 @@
+import { TransactionType } from "@prisma/client";
 import { categoryLabel } from "@/lib/finance/category-paths";
 import { loadLedger } from "./load-ledger";
 import { DestinationField, DestinationOptions } from "@/components/finance/investment-destination";
 import { SettlementLink } from "./settlement-link";
 import { EntryForms } from "./entry-forms";
+import { TypeCategoryFields } from "./type-category-fields";
 import Link from "next/link";
 
 import { updateTransactionAction } from "@/app/actions";
@@ -19,7 +21,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatCurrency, toTitleCase } from "@/lib/utils";
 
-const transactionTypes = ["expense", "income", "investment", "transfer", "reimbursement", "split_settlement", "refund", "adjustment", "unknown"];
+const transactionTypes = Object.values(TransactionType);
 
 export default async function TransactionsPage({ searchParams }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
@@ -30,7 +32,7 @@ export default async function TransactionsPage({ searchParams }: {
   const metric = headlineMetrics.find((value) => value === params.metric);
   if (metric) return <MetricTransactions metric={metric} params={params} />;
   const {
-    accounts, categories, merchants, monthOptions, statementId, statement, month, ledgerMonth,
+    accounts, categories, typedCategories, merchants, monthOptions, statementId, statement, month, ledgerMonth,
     reviewMonth, filters, ledgerQuery, categoryId, transactions, totals, page, pages, editTransaction, fromQueue, expenses, archivedFilter
   } = await loadLedger(params);
 
@@ -186,30 +188,12 @@ export default async function TransactionsPage({ searchParams }: {
                   <span>{editTransaction.sourceFileId ? "Statement description" : "Original description"}</span>
                   <Input defaultValue={editTransaction.rawDescription} name="rawDescription" readOnly={Boolean(editTransaction.sourceFileId)} required />
                 </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Type</span>
-                  <Select defaultValue={editTransaction.type} name="type">
-                    {transactionTypes.map((type) => (
-                      <option key={type} value={type}>
-                        {toTitleCase(type)}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label className="block min-w-0 space-y-1 text-sm font-medium">
-                  <span>Category</span>
-                  <Select defaultValue={editTransaction.categoryId ?? ""} name="categoryId">
-                    <option value="">No category yet</option>
-                    {editTransaction.category && !editTransaction.category.active && (
-                      <option value={editTransaction.category.id}>{editTransaction.category.name} (inactive)</option>
-                    )}
-                    {categories.map((category) => (
-                      <option key={category.id} value={category.id}>
-                        {category.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
+                <TypeCategoryFields transactionTypes={transactionTypes} categories={typedCategories} initialType={editTransaction.type}
+                  initialCategory={editTransaction.category && {
+                    id: editTransaction.category.id,
+                    name: categoryLabel(editTransaction.category) ?? editTransaction.category.name,
+                    active: editTransaction.category.active
+                  }} />
                 {editTransaction.type === "investment" && <>
                   <DestinationOptions />
                   <DestinationField value={editTransaction.investmentDestination} />
@@ -279,7 +263,7 @@ export default async function TransactionsPage({ searchParams }: {
               </nav>
             )}
             <TransactionBulkTable
-              categories={categories}
+              categories={typedCategories}
               month={ledgerMonth}
               filters={filters}
               key={ledgerQuery + transactions.map(({ id }) => id).join(",")}
@@ -300,7 +284,7 @@ export default async function TransactionsPage({ searchParams }: {
           </CardContent>
         </Card>
 
-        <EntryForms month={month} accounts={accounts} categories={categories} transactionTypes={transactionTypes} />
+        <EntryForms month={month} accounts={accounts} categories={typedCategories} transactionTypes={transactionTypes} />
       </div>
     </AppShell>
   );

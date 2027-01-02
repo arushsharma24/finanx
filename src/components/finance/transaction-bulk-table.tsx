@@ -1,18 +1,20 @@
 "use client";
 
+import type { TransactionType } from "@prisma/client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { bulkUpdateTransactionsAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { categoryTypeForTransaction, type TypedCategoryOption } from "@/lib/finance/category-paths";
 import { formatCurrency, formatDateLabel } from "@/lib/utils";
 
 type TransactionRow = {
   id: string;
   date: Date;
   amount: number;
-  type: string;
+  type: TransactionType;
   direction: string;
   description: string;
   accountName: string;
@@ -31,34 +33,40 @@ export function TransactionBulkTable({
   month: string;
   filters: Record<string, string>;
   transactions: TransactionRow[];
-  categories: Array<{ id: string; name: string }>;
+  categories: TypedCategoryOption[];
 }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const allSelected = useMemo(
-    () => transactions.length > 0 && selectedIds.length === transactions.length,
-    [selectedIds.length, transactions.length]
-  );
+  const [bulkAction, setBulkAction] = useState("setCategory");
+  const [categoryId, setCategoryId] = useState("select");
+  const allSelected = transactions.length > 0 && selectedIds.length === transactions.length;
+  const selectedTypes = new Set(transactions.filter(({ id }) => selectedIds.includes(id))
+    .map(({ type }) => categoryTypeForTransaction(type)));
+  const options = selectedTypes.size === 1 ? categories.filter(({ transactionType }) => selectedTypes.has(transactionType)) : [];
+  const compatibleCategoryId = categoryId === "" || options.some(({ id }) => id === categoryId) ? categoryId : "select";
 
   return (
     <div className="space-y-4">
       <form action={bulkUpdateTransactionsAction} className="grid gap-3 rounded-md border bg-card/70 p-4 md:grid-cols-5">
         <input name="ids" type="hidden" value={selectedIds.join(",")} />
         <input name="returnQuery" type="hidden" value={new URLSearchParams({ ...filters, month }).toString()} />
-        <select className="rounded-md border bg-background px-4 py-2 text-sm" name="bulkAction" defaultValue="setCategory">
+        <select aria-label="Bulk action" className="rounded-md border bg-background px-4 py-2 text-sm" name="bulkAction"
+          value={bulkAction} onChange={(event) => setBulkAction(event.target.value)}>
           <option value="setCategory">Set category</option>
           <option value="setType">Set type</option>
           <option value="markShared">Mark shared</option>
           <option value="exclude">Exclude from spending</option>
         </select>
-        <select className="rounded-md border bg-background px-4 py-2 text-sm" name="bulkCategoryId" defaultValue="">
-          <option value="">Pick category</option>
-          {categories.map((category) => (
+        <select aria-label="Bulk category" className="rounded-md border bg-background px-4 py-2 text-sm" name="bulkCategoryId"
+          value={compatibleCategoryId} onChange={(event) => setCategoryId(event.target.value)} disabled={bulkAction !== "setCategory"}>
+          <option value="select" disabled>{selectedTypes.size > 1 ? "Mixed transaction types" : "Pick category"}</option>
+          <option value="">Clear category</option>
+          {options.map((category) => (
             <option key={category.id} value={category.id}>
               {category.name}
             </option>
           ))}
         </select>
-        <select className="rounded-md border bg-background px-4 py-2 text-sm" name="bulkType" defaultValue="expense">
+        <select aria-label="Bulk transaction type" className="rounded-md border bg-background px-4 py-2 text-sm" name="bulkType" defaultValue="expense" disabled={bulkAction !== "setType"}>
           {["expense", "income", "investment", "transfer", "reimbursement", "split_settlement", "refund", "adjustment", "unknown"].map((type) => (
             <option key={type} value={type}>
               {type}
@@ -66,7 +74,7 @@ export function TransactionBulkTable({
           ))}
         </select>
         <div className="self-center text-sm text-muted-foreground">{selectedIds.length} selected</div>
-        <Button disabled={selectedIds.length === 0} type="submit">
+        <Button disabled={selectedIds.length === 0 || (bulkAction === "setCategory" && compatibleCategoryId === "select")} type="submit">
           Apply bulk change
         </Button>
       </form>

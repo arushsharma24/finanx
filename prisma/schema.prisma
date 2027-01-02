@@ -98,6 +98,8 @@ model Category {
   name                  String
   parentCategoryId      String?
   parentCategory        Category?             @relation("CategoryHierarchy", fields: [parentCategoryId], references: [id], onDelete: SetNull)
+  /// The type on a top-level category also applies to its children.
+  transactionType       TransactionType       @default(expense)
   children              Category[]            @relation("CategoryHierarchy")
   icon                  String?
   color                 String?

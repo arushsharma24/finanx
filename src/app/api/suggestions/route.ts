@@ -9,7 +9,7 @@ import { modelProfiles, profileCookie, readProfiles } from "@/lib/ai/profiles";
 import { availableProfiles } from "@/lib/ai/server-profiles";
 import { suggestibleExpense } from "@/lib/finance/categorization-queue";
 import { categoryContext } from "@/lib/finance/category-context";
-import { categoryOptions } from "@/lib/finance/category-paths";
+import { categoryOptions, categoryTypeWhere } from "@/lib/finance/category-paths";
 import { detectTransactionType } from "@/lib/finance/normalize";
 import { prisma } from "@/lib/prisma";
 
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   if (!row) return error("Expense changed or is no longer eligible. Refresh the page.", 409);
 
   const options = categoryOptions(await prisma.category.findMany({
-    where: { active: true }, select: { id: true, name: true, parentCategoryId: true }
+    where: { active: true, ...categoryTypeWhere("expense") }, select: { id: true, name: true, parentCategoryId: true }
   }));
   const choices = options.map(option => option.name);
   if (!choices.length || new Set([...choices, "REVIEW"]).size !== choices.length + 1) {

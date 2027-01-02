@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { profileCookie } from "@/lib/ai/profiles";
 import { availableProfiles } from "@/lib/ai/server-profiles";
 import { suggestionPage } from "@/lib/finance/categorization-queue";
-import { categoryLabel, categoryOptions, categoryWithParent } from "@/lib/finance/category-paths";
+import { categoryLabel, categoryOptions, categoryTypeWhere, categoryWithParent } from "@/lib/finance/category-paths";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency, formatDateLabel } from "@/lib/utils";
 import { Assistant } from "./assistant";
@@ -26,7 +26,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
         amount: true, account: { select: { name: true } }, category: categoryWithParent
       }
     }),
-    prisma.category.findMany({ where: { active: true }, select: { id: true, name: true, parentCategoryId: true } }),
+    prisma.category.findMany({ where: { active: true, ...categoryTypeWhere("expense") }, select: { id: true, name: true, parentCategoryId: true } }),
     prisma.transaction.count({ where }), cookies()
   ]);
   const profiles = await availableProfiles(jar.get(profileCookie)?.value);

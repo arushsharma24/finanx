@@ -8,8 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { categoryPaths } from "@/lib/finance/category-paths";
 import { prisma } from "@/lib/prisma";
-import { formatCurrency } from "@/lib/utils";
-import { deleteUnusedCategory, updateCategoryTarget } from "./actions";
+import { formatCurrency, toTitleCase } from "@/lib/utils";
+import { deleteUnusedCategory, updateCategoryTarget, updateCategoryType } from "./actions";
+import { CategoryScopeFields, CategoryTypeOptions } from "./category-scope-fields";
 
 function usage(count: number, label: string, plural = label + "s") {
   return count ? `${count} ${count === 1 ? label : plural}` : null;
@@ -78,6 +79,8 @@ export default async function CategoriesPage({ searchParams }: { searchParams: P
           ? "This category changed or is in use. Nothing was deleted."
           : issue === "target"
           ? "Enter a nonnegative amount with up to two decimal places."
+          : issue === "type"
+          ? "Choose a valid transaction type for the top-level category."
           : "Choose a top-level parent and a unique name without the › separator or the reserved name REVIEW."}</p>}
         {archived.length > 0 && (
           <Card>
@@ -101,11 +104,8 @@ export default async function CategoriesPage({ searchParams }: { searchParams: P
           <details className="p-5">
             <summary className="cursor-pointer font-semibold">Add a category or subcategory</summary>
             <form action={createCategoryAction} className="mt-4 grid gap-3 md:grid-cols-2">
-              <Input name="name" required placeholder="Category name" aria-label="Category name" />
-              <Select defaultValue="" name="parentCategoryId" aria-label="Parent category">
-                <option value="">Top-level category</option>
-                {roots.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
-              </Select>
+              <Input className="md:col-span-2" name="name" required placeholder="Category name" aria-label="Category name" />
+              <CategoryScopeFields roots={roots.map(({ id, name, transactionType }) => ({ id, name, transactionType }))} />
               <Input min="0" name="expectedMonthlyAmount" placeholder="Expected monthly amount" step="0.01" type="number" />
               <Input name="color" placeholder="Color hex" />
               <Input name="icon" placeholder="Emoji or icon name" />
@@ -126,9 +126,21 @@ export default async function CategoriesPage({ searchParams }: { searchParams: P
               return (
                 <div className="space-y-2 py-4" key={parent.id}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Link href={{ pathname: "/transactions", query: { categoryId: parent.id, month: "all" } }} className="font-semibold hover:underline">{parent.name}</Link>
+                    <div>
+                      <Link href={{ pathname: "/transactions", query: { categoryId: parent.id, month: "all" } }} className="font-semibold hover:underline">{parent.name}</Link>
+                      {!editing && <span className="ml-2 text-xs text-muted-foreground">{toTitleCase(parent.transactionType)}</span>}
+                    </div>
                     {controls(parent)}
                   </div>
+                  {editing && (
+                    <form action={updateCategoryType} className="flex flex-wrap items-center gap-2 text-sm">
+                      <input type="hidden" name="id" value={parent.id} />
+                      <Select className="w-44" aria-label={`Transaction type for ${parent.name}`} name="transactionType" defaultValue={parent.transactionType}>
+                        <CategoryTypeOptions />
+                      </Select>
+                      <Button type="submit" size="sm" variant="outline">Save type</Button>
+                    </form>
+                  )}
                   {children.length > 0 && <details className="text-sm" open={editing}>
                     <summary className="cursor-pointer text-muted-foreground">{editing ? "Subcategories" : children.map(({ name }) => name).join(" · ")}</summary>
                     <div className="mt-2 space-y-2 border-l-2 pl-4">

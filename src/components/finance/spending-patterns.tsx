@@ -14,12 +14,12 @@ export function SpendingPatterns({ patterns, month, hasSpend, editable = true }:
   editable?: boolean;
 }) {
   return (
-    <Card>
-      <CardHeader>
+    <Card className="min-w-0">
+      <CardHeader className="p-4 sm:p-6">
         <CardTitle>Spending patterns</CardTitle>
         <CardDescription>Compare recorded spending with the months you’ve reviewed.</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-5">
+      <CardContent className="space-y-5 px-4 pb-4 sm:px-6 sm:pb-6">
         <dl className="grid gap-3 sm:grid-cols-3">
           <div><dt className="text-sm text-muted-foreground">Recorded Spent</dt><dd className="font-semibold tabular-nums">{hasSpend ? formatCurrency(patterns.actual / 100) : "—"}</dd></div>
           <div><dt className="text-sm text-muted-foreground">This month excluding one-offs</dt><dd className="font-semibold tabular-nums">{hasSpend ? formatCurrency(patterns.recurring / 100) : "—"}</dd></div>
@@ -41,7 +41,7 @@ export function SpendingPatterns({ patterns, month, hasSpend, editable = true }:
           <ul className="mt-2 divide-y text-sm">
             {patterns.largest.map((row) => (
               <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
-                <div>
+                <div className="min-w-0 break-words">
                   <Link className="font-medium text-primary underline" href={{ pathname: "/transactions", query: { month, edit: row.id }, hash: "edit-transaction" }}>{row.label}</Link>
                   <p className="text-muted-foreground">{formatDateLabel(row.date)} · {formatCurrency(row.paise / 100)}{row.oneOff ? " · One-off" : ""}</p>
                 </div>

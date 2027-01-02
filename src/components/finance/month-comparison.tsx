@@ -22,16 +22,18 @@ function CoverageNotes({ comparison, current, prior, basis }: {
   );
 }
 
-export function MonthlyChanges({ current, prior, basis }: {
+export function MonthlyChanges({ current, prior, basis, controls }: {
   current: DashboardMonth; prior: DashboardMonth; basis: ComparisonBasis;
+  controls: React.ReactNode;
 }) {
   return (
-    <Card>
-      <CardHeader>
+    <Card id="comparison" className="scroll-mt-3">
+      <CardHeader className="p-4 sm:p-6">
         <CardTitle>What changed</CardTitle>
         <CardDescription>{createMonthPeriod(prior.month).label} → {createMonthPeriod(current.month).label} · {basis === "same" ? "Same sources" : "Recorded totals"}</CardDescription>
+        <div className="mt-2">{controls}</div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 px-4 pb-4 sm:px-6 sm:pb-6">
         {(["earned", "spent", "invested"] as const).map((metric) => {
           const comparison = compareMonths(current, prior, metric, basis);
           const salary = comparison.groups.find((row) => row.label === "Salary" && row.current !== 0 && row.change === 0);

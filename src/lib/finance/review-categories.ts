@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 
 import { suggestibleExpense } from "./categorization-queue";
-import { categoryLabel, categoryWithParent } from "./category-paths";
+import { categoryLabel, categoryTypeWhere, categoryWithParent } from "./category-paths";
 
 export type CategorySelection = { id: string; updatedAt: string; categoryId: string; path: string };
 
@@ -10,7 +10,7 @@ export class StaleCategoryReview extends Error {}
 export async function saveReviewedCategories(selections: CategorySelection[]) {
   await prisma.$transaction(async db => {
     const categories = await db.category.findMany({
-      where: { id: { in: selections.map(item => item.categoryId) }, active: true },
+      where: { id: { in: selections.map(item => item.categoryId) }, active: true, ...categoryTypeWhere("expense") },
       ...categoryWithParent
     });
     const paths = new Map(categories.map(category => [category.id, categoryLabel(category)]));

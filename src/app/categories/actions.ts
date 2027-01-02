@@ -3,7 +3,18 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { isCategoryType } from "@/lib/finance/category-paths";
 import { prisma } from "@/lib/prisma";
+
+export async function updateCategoryType(formData: FormData) {
+  const id = formData.get("id");
+  const transactionType = formData.get("transactionType");
+  if (typeof id !== "string" || typeof transactionType !== "string" || !isCategoryType(transactionType)) {
+    redirect("/categories?edit=1&issue=type");
+  }
+  await prisma.category.updateMany({ where: { id, active: true, parentCategoryId: null }, data: { transactionType } });
+  for (const path of ["/categories", "/transactions", "/categorize", "/categorize/assistant"]) revalidatePath(path);
+}
 
 export async function updateCategoryTarget(formData: FormData) {
   const id = formData.get("id");

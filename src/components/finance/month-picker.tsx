@@ -5,10 +5,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition } from "react";
 
 import { Select } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 
-type MonthPickerProps = { month: string; label?: string; options: { value: string; label: string }[] };
+type MonthPickerProps = { month: string; label?: string; options: { value: string; label: string }[]; hideLabel?: boolean };
 
-export function MonthPicker({ month, label = "Month", options }: MonthPickerProps) {
+export function MonthPicker({ month, label = "Month", options, hideLabel = false }: MonthPickerProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -30,9 +31,9 @@ export function MonthPicker({ month, label = "Month", options }: MonthPickerProp
   }
 
   return (
-    <label aria-busy={pending} className="block space-y-1 text-sm font-medium">
-      <span>{label}</span>
-      <Select key={month} defaultValue={month} onChange={(event) => changeMonth(event.target.value)}>
+    <label aria-busy={pending} className={cn("block min-w-0 text-sm font-medium", !hideLabel && "space-y-1")}>
+      <span className={hideLabel ? "sr-only" : undefined}>{label}</span>
+      <Select className="h-11 text-base" key={month} defaultValue={month} onChange={(event) => changeMonth(event.target.value)}>
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </Select>
     </label>
